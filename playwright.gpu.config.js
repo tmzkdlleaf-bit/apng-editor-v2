@@ -5,8 +5,8 @@ import { defineConfig } from '@playwright/test';
 //   측정값은 기기마다 다르므로 기준값 파일에 넣지 않는다. 실행: npm run perf:gpu:real
 export default defineConfig({
   testDir: './tests/perf',
-  testMatch: /r34-gpu-real\.spec\.js/,
-  timeout: 120000,
+  testMatch: /(r34-gpu-real|r34c0-wrf-real)\.spec\.js/,
+  timeout: 15 * 60 * 1000, // R34c-0: 효과 전부 × 두 크기 × 끔/켬
   retries: 0,
   workers: 1,
   fullyParallel: false,

@@ -28,13 +28,15 @@ import { renderEffectLayer }   from './layers/effect.js';
 //   assets:   { getBitmap, getAnimFrames } (선택)
 //   motions:  Map<motionId, { evaluate }> (선택)
 //   maxCachePx: number (선택, 기본 64MP)
+//   readFrequently: boolean (선택, 기본 false) — R34c-0 실험 스위치. 작업 캔버스에 willReadFrequently 를 준다.
 //   renderer: 'cpu' | 'gpu' (선택, 기본 'cpu') — 'gpu' 인데 WebGL2 가 없으면 조용히 CPU 로 동작한다.
 //     R34a 단계: GPU 는 아직 흐림(blur)만 담당한다. 합성·효과는 CPU. stats().renderer 에 실제 쓴 값을 남긴다.
 export function createRenderEngine(opts = {}) {
-  const { createCanvas, effects, assets, motions, maxCachePx, renderer } = opts;
+  const { createCanvas, effects, assets, motions, maxCachePx, renderer, readFrequently } = opts;
   if (!createCanvas) throw new Error('createCanvas 함수가 필요합니다.');
 
-  const pool  = createPool(createCanvas);
+  // R34c-0: readFrequently(실험, 기본 꺼짐) — 작업 캔버스를 CPU 메모리에 두어 getImageData 대기를 없앤다(pool.js 참고).
+  const pool  = createPool(createCanvas, undefined, { readFrequently: !!readFrequently });
   const cache = createCache(createCanvas, maxCachePx);
 
   // R34a: GPU 렌더(시험). 'gpu' 요청 + WebGL2 가능할 때만 _gpu 가 생긴다. 실패·분실 시 CPU 로 동작.
@@ -377,6 +379,7 @@ export function createRenderEngine(opts = {}) {
       maxBorrowW,
       maxBorrowH,
       renderer:     _rendererActual,                   // R34a: 실제로 쓴 렌더러('cpu'|'gpu')
+      readFrequently: !!readFrequently,                 // R34c-0: 작업 캔버스 willReadFrequently 스위치
       gpuUploads:   _gpu ? _gpu.uploader.uploads   : 0, // GPU↔CPU 왕복 횟수(성능 보고용)
       gpuDownloads: _gpu ? _gpu.uploader.downloads : 0,
     };
