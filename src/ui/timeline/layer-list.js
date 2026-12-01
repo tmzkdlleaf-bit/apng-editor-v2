@@ -1,5 +1,6 @@
 // 타임라인 레이어 목록 패널 (왼쪽) — 그룹 계층 + 펼침 하위 행 + 끌어 놓기 + 썸네일
 import { computeRows, isSelfOrDescendant } from './rows.js';
+import { wouldInstanceCycle } from '../../core/doc/commands/layer-cmds.js';
 import { createLayerAddMenu } from '../layer-add.js';
 import { createThumbnailer } from './thumbnail.js';
 import { iconMarkup } from '../icons.js';
@@ -277,6 +278,7 @@ export function initLayerList(containerEl, store, editorState, deps = {}) {
 
     // 그룹 가운데 50% → 그룹 안으로
     if (targetLayer?.type === 'group' && frac >= 0.25 && frac <= 0.75) {
+      if (wouldInstanceCycle(doc, doc.layers[_dragId], targetId)) return; // 인스턴스를 자기 마스터 안으로(막기)
       _dropInfo = {
         parentId: targetId,
         index: (targetLayer.childOrder?.length ?? 0), // 표시 맨 위
@@ -287,6 +289,7 @@ export function initLayerList(containerEl, store, editorState, deps = {}) {
 
     // 순서 바꾸기 — target의 형제로
     const parentId = targetLayer.parentId ?? null;
+    if (wouldInstanceCycle(doc, doc.layers[_dragId], parentId)) return; // 인스턴스를 자기 마스터 안으로(막기)
     const order    = _siblingOrder(parentId);
     const tIdx     = order.indexOf(targetId);
     const before   = frac < 0.5; // 표시상 target 위

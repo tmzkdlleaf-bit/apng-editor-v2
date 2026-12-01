@@ -4,13 +4,28 @@ import { hasActiveFx, runFxStack } from '../fx-stack.js';
 import { innerFrame, groupHidden } from '../../anim/time.js';
 
 export function renderInstanceLayer(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn) {
-  const { doc, pool, width, height, viewOffsetX = 0, viewOffsetY = 0, f, frameCount, effects, renderScale = 1, rawDocWidth, rawDocHeight } = rctx;
+  const { doc, f, frameCount } = rctx;
   const masterId = layer.masterId;
   const master   = masterId ? doc.layers[masterId] : null;
   if (!master || master.type !== 'group') return;
 
   // R22b: 인스턴스 자체에도 그룹 시간을 줄 수 있다(같은 함수). hide 면 안 그린다.
   if (layer.time && groupHidden(layer, f, frameCount)) return;
+  // R40: 마스터를 펼치는 중에 같은 마스터의 인스턴스를 또 만나면(순환 문서) 그리지 않는다.
+  const active = rctx.active;
+  if (active?.has(masterId) || active?.has(layer.id)) return;
+  active?.add(masterId);
+  active?.add(layer.id);
+  try {
+    _renderInstance(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn, master);
+  } finally {
+    active?.delete(masterId);
+    active?.delete(layer.id);
+  }
+}
+
+function _renderInstance(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn, master) {
+  const { doc, pool, width, height, viewOffsetX = 0, viewOffsetY = 0, f, frameCount, effects, renderScale = 1, rawDocWidth, rawDocHeight } = rctx;
   const innerF = layer.time ? innerFrame(layer, f, frameCount) : f;
   const childRctx = (innerF === f) ? rctx : { ...rctx, f: innerF };
 

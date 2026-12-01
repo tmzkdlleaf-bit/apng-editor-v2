@@ -9,9 +9,37 @@ import {
   _followBake, _releaseStrandedFollows, _followsCycle, remapLayerFx,
 } from '../follow.js';
 
+// 레이어(와 그 아래)를 펼치면 참조하게 되는 마스터 id 전부(인스턴스를 타고 끝까지).
+function _mastersOf(doc, layer, out = new Set(), seen = new Set()) {
+  if (!layer || seen.has(layer.id)) return out;
+  seen.add(layer.id);
+  if (layer.type === 'instance' && layer.masterId) {
+    out.add(layer.masterId);
+    _mastersOf(doc, doc.layers[layer.masterId], out, seen);
+  } else if (layer.type === 'group') {
+    for (const cid of (layer.childOrder ?? [])) _mastersOf(doc, doc.layers[cid], out, seen);
+  }
+  return out;
+}
+
+// layer 를 parentId 아래에 두면 마스터가 자기 자신을 품게 되는가(인스턴스 순환).
+//   parentId 와 그 위 그룹들 가운데 하나라도 layer 가 펼치는 마스터면 순환이다.
+export function wouldInstanceCycle(doc, layer, parentId) {
+  if (!parentId || !layer) return false;
+  const masters = _mastersOf(doc, layer);
+  if (!masters.size) return false;
+  const seen = new Set();
+  for (let p = parentId; p && !seen.has(p); p = doc.layers[p]?.parentId ?? null) {
+    if (masters.has(p)) return true;
+    seen.add(p);
+  }
+  return false;
+}
+
 export const layerCommands = {
   addLayer(doc, cmd, patches) {
     const { layer, parentId = null, index } = cmd;
+    if (wouldInstanceCycle(doc, layer, parentId)) return; // 마스터 안에 자기 인스턴스 금지
     const l = { ...structuredClone(layer), parentId: parentId ?? null };
     const order = _getOrder(doc, parentId);
     const newOrder = [...order];
@@ -61,6 +89,8 @@ export const layerCommands = {
 
     // 자기 자신 또는 자손으로 이동 금지
     if (_isDescendantOrSelf(doc, id, parentId ?? null)) return;
+    // 인스턴스(또는 인스턴스를 품은 그룹)를 그 마스터 안으로 옮기는 것도 금지(무한 펼침)
+    if (wouldInstanceCycle(doc, layer, parentId ?? null)) return;
 
     const oldParentId = layer.parentId ?? null;
 

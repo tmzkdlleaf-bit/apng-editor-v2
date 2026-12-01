@@ -4,10 +4,23 @@ import { hasActiveFx, runFxStack } from '../fx-stack.js';
 import { innerFrame, groupHidden } from '../../anim/time.js';
 
 export function renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn) {
-  const { doc, pool, width, height, viewOffsetX = 0, viewOffsetY = 0, f, frameCount, effects, renderScale = 1, rawDocWidth, rawDocHeight } = rctx;
+  const { f, frameCount } = rctx;
 
   // R22b: 그룹 시간 — hide 범위면 아예 그리지 않는다. 자식은 안쪽 프레임으로 그린다.
   if (layer.time && groupHidden(layer, f, frameCount)) return;
+  // R40: 이미 펼치는 중인 그룹이면(자기 자신을 품은 순환 문서, 자기 자신을 가리개로 쓰는 그룹) 그리지 않는다.
+  const active = rctx.active;
+  if (active?.has(layer.id)) return;
+  active?.add(layer.id);
+  try {
+    _renderGroup(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn);
+  } finally {
+    active?.delete(layer.id);
+  }
+}
+
+function _renderGroup(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn) {
+  const { doc, pool, width, height, viewOffsetX = 0, viewOffsetY = 0, f, frameCount, effects, renderScale = 1, rawDocWidth, rawDocHeight } = rctx;
   const innerF = layer.time ? innerFrame(layer, f, frameCount) : f;
   const childRctx = (innerF === f) ? rctx : { ...rctx, f: innerF };
 

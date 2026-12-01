@@ -161,6 +161,7 @@ export function createRenderEngine(opts = {}) {
       quality,           // R20-C: draft(절반)·재생 중이면 번짐 samples 를 줄인다
       camScr,            // R8-1: leaf 에서 applyCamera 로 얹는 카메라(가운데 축척+이동)
       renderMask: null,
+      active: new Set(), // 지금 펼치는 중인 그룹·마스터 id — 순환 문서에서 끝없이 들어가지 않게(R40)
     };
 
     rctx.renderMask = function renderMaskFn(sourceLayer, frame, w, h, maskOpts) {
