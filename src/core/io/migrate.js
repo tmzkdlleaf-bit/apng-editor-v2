@@ -187,14 +187,21 @@ export function normalizeDoc(doc) {
   for (const id of Object.keys(layers)) {
     const l = layers[id];
     if (l.type === 'group') l.childOrder = _clean(l.childOrder);
-    if (l.parentId && !layers[l.parentId]) l.parentId = null;
+    // 사라진 부모, 그룹이 아닌 부모, 자기 자신을 부모로 가리키면 최상위로.
+    if (l.parentId && (!layers[l.parentId] || layers[l.parentId].type !== 'group' || l.parentId === id)) l.parentId = null;
   }
-  // 어디에도 안 담긴 최상위 레이어는 유실되지 않게 order 에 넣는다.
+  // 어디에도 안 담긴 레이어는 유실되지 않게 담는다(R40): 부모 그룹이 있으면 그 childOrder 끝, 없으면 order 끝.
+  //   정상 문서에는 이런 레이어가 없으므로 결과가 바뀌지 않는다.
   const inOrder = new Set(order);
   for (const id of Object.keys(layers)) {
     const l = layers[id];
-    const inChild = l.parentId && layers[l.parentId]?.childOrder?.includes(id);
-    if (!inOrder.has(id) && !inChild && !l.parentId) order.push(id);
+    if (l.parentId) {
+      const p = layers[l.parentId];
+      if (!p.childOrder.includes(id)) p.childOrder.push(id);
+    } else if (!inOrder.has(id)) {
+      order.push(id);
+      inOrder.add(id);
+    }
   }
 
   // 세트(바리에이션, R13-1)는 선택 필드 — 있으면 보존하되 없는 레이어·잘못된 슬롯은 정리.
