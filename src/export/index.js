@@ -66,7 +66,7 @@ export function getExportWarnings(doc, { loops = 0, motions = null, effects = nu
   return warnings;
 }
 
-export async function exportAnimation(doc, opts = {}) {
+async function _exportAnimation(doc, opts = {}) {
   const {
     format = 'apng',
     scale = 1,
@@ -141,7 +141,7 @@ export async function exportAnimation(doc, opts = {}) {
 
 // ── PNG 묶음(프레임마다 PNG + timing.json → zip) ─────────────────────────
 // 같은 프레임도 합치지 않는다(noMerge) → 파일 수 = 문서 프레임 수(핑퐁이면 펼친 수).
-export async function exportPngSequence(doc, opts = {}) {
+async function _exportPngSequence(doc, opts = {}) {
   const {
     scale = 1, trim = false, range = null,
     playback = doc.meta.playback ?? 'loop', loops,
@@ -187,7 +187,7 @@ export async function exportPngSequence(doc, opts = {}) {
 }
 
 // ── 스프라이트 시트(한 장 PNG + sheet.json → zip) ─────────────────────────
-export async function exportSpriteSheet(doc, opts = {}) {
+async function _exportSpriteSheet(doc, opts = {}) {
   const {
     scale = 1, trim = false, range = null,
     playback = doc.meta.playback ?? 'loop', loops,
@@ -319,3 +319,17 @@ export async function exportSet(doc, opts = {}) {
 }
 
 export { FORMAT_INFO };
+
+// R34d: 엔진을 넘겨받지 않았으면 내보내기용 엔진을 여기서 만들고, 끝나면(실패·취소 포함) 작업 캔버스 메모리를 바로 놓는다.
+//   1080p 내보내기 엔진은 작업 캔버스를 수백 MB 까지 쥘 수 있어 브라우저가 나중에 치우기를 기다리지 않는다.
+function _withOwnEngine(fn) {
+  return async (doc, opts = {}) => {
+    if (opts.engine || typeof opts.createCanvas !== 'function') return fn(doc, opts);
+    const engine = createRenderEngine({ createCanvas: opts.createCanvas, assets: opts.assets, effects: opts.effects, motions: opts.motions });
+    try { return await fn(doc, { ...opts, engine }); }
+    finally { engine.dispose(); }
+  };
+}
+export const exportAnimation   = _withOwnEngine(_exportAnimation);
+export const exportPngSequence = _withOwnEngine(_exportPngSequence);
+export const exportSpriteSheet = _withOwnEngine(_exportSpriteSheet);

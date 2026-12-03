@@ -133,6 +133,9 @@ export function createRenderEngine(opts = {}) {
       pool.release(workCanvas);
     }
 
+    // R34d: 렌더 한 번 끝 — 오래 안 쓴 작업 캔버스를 놓는다(메모리가 지금 장면에 필요한 만큼으로 줄어든다).
+    pool.tick();
+
     _totalRenders++;
     _totalHits    += cache.getLastHits();
     _totalMisses  += cache.getLastMisses();
@@ -391,5 +394,12 @@ export function createRenderEngine(opts = {}) {
   // R34a: GPU 왕복 카운터 초기화(성능 측정에서 프레임 묶음마다 다시 센다).
   function resetGpuStats() { if (_gpu) _gpu.uploader.reset(); }
 
-  return { renderFrame, invalidate, prepare, stats, resetGpuStats, pool, cache };
+  // R34d: 엔진을 더 쓰지 않을 때 부른다 — 작업 캔버스 메모리를 바로 놓고 캐시를 비운다.
+  //   부른 뒤에 renderFrame 을 다시 불러도 동작은 한다(캔버스를 새로 만든다).
+  function dispose() {
+    pool.clear();
+    cache.invalidate();
+  }
+
+  return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, pool, cache };
 }

@@ -73,7 +73,7 @@ function _engineFrom(deps, doc) {
 // deps: { createCanvas, engine?, assets?, effects?, motions?, baker?, allowFrameReduction?, name?, mode? }
 // ctx:  { onLog?, onProgress?, signal? }
 // 반환: { blob, bytes, width, height, frameCount, format, reached, settings, bakeCount, encodeCount }
-export async function fitToTarget(doc, preset, deps = {}, ctx = {}) {
+async function _fitToTarget(doc, preset, deps = {}, ctx = {}) {
   const { onLog = () => {}, onProgress = () => {}, signal = null } = ctx;
   const allowFrameReduction = !!deps.allowFrameReduction;
   const mode = deps.mode === 'keepSize' || deps.mode === 'keepColor' ? deps.mode : 'quality';
@@ -233,7 +233,7 @@ export async function fitToTarget(doc, preset, deps = {}, ctx = {}) {
 
 // 여러 프리셋을 한 번에. 굽기는 크기가 같으면 공유(하나의 baker).
 // 메모리로 실패한 프리셋은 전체를 멈추지 않고 그 줄만 오류로 기록한다(R9-2 A).
-export async function exportMany(doc, presets, deps = {}, ctx = {}) {
+async function _exportMany(doc, presets, deps = {}, ctx = {}) {
   if (typeof deps.createCanvas !== 'function') throw new Error('createCanvas 함수가 필요합니다.');
   const engine = _engineFrom(deps, doc);
   const baker  = createBaker(engine, doc, deps.createCanvas);
@@ -291,3 +291,15 @@ export function createEstimator(doc, baseOpts = {}, { delay = 500 } = {}) {
 }
 
 export { halveFrames, QUALITY_COEF, qualityCoef };
+
+// R34d: 엔진을 넘겨받지 않았으면 여기서 만들고 끝나면 작업 캔버스 메모리를 바로 놓는다(index.js 와 같은 이유).
+function _withOwnEngine(fn) {
+  return async (doc, presetOrPresets, deps = {}, ctx = {}) => {
+    if (deps.engine || typeof deps.createCanvas !== 'function') return fn(doc, presetOrPresets, deps, ctx);
+    const engine = createRenderEngine({ createCanvas: deps.createCanvas, assets: deps.assets, effects: deps.effects, motions: deps.motions });
+    try { return await fn(doc, presetOrPresets, { ...deps, engine }, ctx); }
+    finally { engine.dispose(); }
+  };
+}
+export const fitToTarget = _withOwnEngine(_fitToTarget);
+export const exportMany  = _withOwnEngine(_exportMany);

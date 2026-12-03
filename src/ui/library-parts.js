@@ -30,6 +30,7 @@ async function _renderThumb(srcDoc, part, size = 128) {
     const scale = Math.min(size / dw, size / dh);
     const off = _canvas(Math.max(1, Math.round(dw * scale)), Math.max(1, Math.round(dh * scale)));
     engine.renderFrame(off.getContext('2d', { willReadFrequently: true }), tmp, 0, { scale });
+    engine.dispose(); // R34d: 썸네일 한 장용 엔진 — 작업 캔버스 메모리를 바로 놓는다
     for (const b of Object.values(bmps)) { try { b.close?.(); } catch {} }
     return off.toDataURL('image/png');
   } catch { return null; }

@@ -49,7 +49,7 @@ export function initStage(containerEl, store, editorState) {
     });
   }
   let engine = _buildEngine();
-  function _rebuildEngine() { engine = _buildEngine(); requestScene(); }
+  function _rebuildEngine() { engine.dispose?.(); engine = _buildEngine(); requestScene(); } // R34d: 이전 엔진 메모리 바로 놓기
 
   let _sceneRenderCount = 0;
   let _sceneReq  = false;

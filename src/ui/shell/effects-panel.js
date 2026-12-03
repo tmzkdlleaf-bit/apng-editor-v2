@@ -202,7 +202,8 @@ export function createEffectsPanel(store, editorState) {
     let raf = null, t0 = 0;
     function frame(f) { ctx.clearRect(0, 0, W, H); ctx.fillStyle = '#121315'; ctx.fillRect(0, 0, W, H); try { eng.renderFrame(ctx, doc, f, {}); } catch {} }
     function tick(ts) { if (!t0) t0 = ts; frame(Math.floor(((ts - t0) / 1000 * 12)) % N); raf = requestAnimationFrame(tick); }
-    return { play() { if (!raf) { t0 = 0; raf = requestAnimationFrame(tick); } }, stop() { if (raf) cancelAnimationFrame(raf); raf = null; } };
+    // R34d: 미리보기를 멈추면 이 미리보기용 엔진의 작업 캔버스 메모리를 놓는다(다시 재생하면 새로 만든다).
+    return { play() { if (!raf) { t0 = 0; raf = requestAnimationFrame(tick); } }, stop() { if (raf) cancelAnimationFrame(raf); raf = null; eng.dispose(); } };
   }
 
   function _motionPreview(cv, motion) {
