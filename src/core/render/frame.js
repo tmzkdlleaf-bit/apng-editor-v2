@@ -36,8 +36,11 @@ export function createRenderEngine(opts = {}) {
   if (!createCanvas) throw new Error('createCanvas 함수가 필요합니다.');
 
   // R34c-0: readFrequently(기본 켜짐) — 작업 캔버스를 CPU 메모리에 두어 getImageData 대기를 없앤다(pool.js 참고).
-  //   실제 GPU(Intel Arc 130V) 측정: 효과 82개 합계 768² x0.73 · 1080p x0.86. 그림은 같은 설정 안에서 항상 같고,
-  //   끔과 켬은 도형 가장자리 계단 처리만 다르다(눈에 안 보이는 수준). 끄려면 readFrequently: false.
+  // R34e: 켜 두는 이유는 속도가 아니라 기기 간 같은 그림이다(docs/r34e-결과.md).
+  //   - 켬: 실제 GPU(Intel Arc 130V)의 결과가 자동 테스트 환경(그래픽카드 없음)과 보이는 값 최대 2.33 이하 — 허용 기준 안.
+  //   - 끔: 도형·빛 가장자리를 그래픽카드가 그려 보이는 값 최대 9~43 차이 — 허용 기준 밖.
+  //   - 속도: 메모리 정리(R34d) 뒤 다시 재면 끔/켬 차이 없음(1080p x1.01). R34c-0 의 x0.86 은 메모리가 쌓인 상태에서 잰 값.
+  //   끄려면 readFrequently: false(기준 렌더러가 아니게 된다).
   const _readFrequently = readFrequently !== false;
   const pool  = createPool(createCanvas, undefined, { readFrequently: _readFrequently });
   const cache = createCache(createCanvas, maxCachePx);
