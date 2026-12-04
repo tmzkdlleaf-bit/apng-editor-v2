@@ -33,6 +33,9 @@ import { renderEffectLayer }   from './layers/effect.js';
 //     R34a 단계: GPU 는 아직 흐림(blur)만 담당한다. 합성·효과는 CPU. stats().renderer 에 실제 쓴 값을 남긴다.
 export function createRenderEngine(opts = {}) {
   const { createCanvas, effects, assets, motions, maxCachePx, renderer, readFrequently } = opts;
+  // R38: 시간 재기(기본 꺼짐). 켜면 레이어마다 "자기 시간"(자식 제외)을 종류·효과별로 모은다. 그림 결과는 같다.
+  let _profile = opts.profile ? _newProfile() : null;
+  const _pstack = [];
   if (!createCanvas) throw new Error('createCanvas 함수가 필요합니다.');
 
   // R34c-0: readFrequently(기본 켜짐) — 작업 캔버스를 CPU 메모리에 두어 getImageData 대기를 없앤다(pool.js 참고).
@@ -144,7 +147,13 @@ export function createRenderEngine(opts = {}) {
     _totalMisses  += cache.getLastMisses();
     _lastAdjustRuns = cache.getAdjustCount();
     _lastMs = (typeof performance !== 'undefined') ? performance.now() - t0 : 0;
+    if (_profile) { _profile.frames++; _profile.totalMs += _lastMs; }
   }
+
+  function _newProfile() { return { frames: 0, totalMs: 0, byKey: {} }; }
+  // R38: 시간 재기 켜기/끄기·읽기. 읽은 값은 복사본(프레임 수·합계 ms·종류별 { ms, count }).
+  function setProfile(on) { _profile = on ? _newProfile() : null; }
+  function getProfile() { return _profile ? JSON.parse(JSON.stringify(_profile)) : null; }
 
   function _doRender(ctx, doc, f, width, height, renderScale = 1, view, quality = 'final') {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -239,7 +248,33 @@ export function createRenderEngine(opts = {}) {
     if (typeof console !== 'undefined') console.warn('레이어 렌더 중 오류 — 해당 레이어를 건너뜁니다:', layerId, err);
   }
 
+  function _profileKey(layer) {
+    let k = layer.type === 'effect' ? `효과:${layer.effectId}` : layer.type;
+    if (layer.fxOrder?.length) k += `+쌓은효과(${layer.fxOrder.map((id) => layer.fx?.[id]?.effectId).filter(Boolean).join(',')})`;
+    if (layer.masks?.length || layer.mask) k += '+가리기';
+    return k;
+  }
   function _renderLayer(outputCtx, layer, parentTr, rctx) {
+    if (!_profile) return _renderLayerInner(outputCtx, layer, parentTr, rctx);
+    try { outputCtx.getImageData(0, 0, 1, 1); } catch {}   // 앞선 그리기를 먼저 끝냄
+    const t0 = performance.now();
+    _pstack.push(0);
+    try {
+      _renderLayerInner(outputCtx, layer, parentTr, rctx);
+      // 2D 캔버스는 그리기 명령을 모았다가 픽셀을 읽을 때 한꺼번에 처리한다. 재는 동안에는 1픽셀을 읽어
+      //   이 레이어의 그리기를 여기서 끝내게 한다(안 그러면 다음에 픽셀을 읽는 레이어가 시간을 다 뒤집어쓴다).
+      try { outputCtx.getImageData(0, 0, 1, 1); } catch {}
+    }
+    finally {
+      const dt = performance.now() - t0;
+      const child = _pstack.pop();
+      if (_pstack.length) _pstack[_pstack.length - 1] += dt;
+      const key = _profileKey(layer);
+      const e = _profile.byKey[key] ?? (_profile.byKey[key] = { ms: 0, count: 0 });
+      e.ms += dt - child; e.count++;
+    }
+  }
+  function _renderLayerInner(outputCtx, layer, parentTr, rctx) {
     const { doc, f, motions: mot, renderScale, camScr } = rctx;
     // R20-A: 따라가기(follow) 포함 로컬 변형. follow 없으면 evalTransform 과 동일(결과 불변).
     const localTr   = localWithFollow(doc, layer.id, f, mot);
@@ -404,5 +439,5 @@ export function createRenderEngine(opts = {}) {
     cache.invalidate();
   }
 
-  return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, pool, cache };
+  return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, setProfile, getProfile, pool, cache };
 }
