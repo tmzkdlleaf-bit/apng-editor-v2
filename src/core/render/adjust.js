@@ -59,22 +59,49 @@ export function applyLevels(data, levels) {
 }
 
 // HSL 보정 — hueShift(-180~180), saturation(-100~200), lightness(-100~100)
+// R39: 계산식·순서는 그대로 두고(결과 바이트 동일), 픽셀마다 배열을 만들지 않게 펼쳤다. 같은 색은 작은 기억표로 다시 쓴다.
 export function applyHSL(data, hsl) {
   const { hueShift=0, saturation=0, lightness=0 } = hsl;
   const hShift = hueShift / 360;
   const sFact  = 1 + saturation / 100;
   const lShift = lightness  / 100;
+  const memo = _memo(`hsl:${hShift}:${sFact}:${lShift}`);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
-    let r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
-    const [h, s, l] = _rgbToHsl(r, g, b);
+    const R = data[i], G = data[i + 1], B = data[i + 2];
+    const key = (R << 16) | (G << 8) | B;
+    const slot = Math.imul(key, 0x9E3779B1) >>> _MEMO_SHIFT;
+    if (memo.keys[slot] === key) { const v = memo.vals[slot]; data[i] = v >>> 16; data[i + 1] = (v >>> 8) & 255; data[i + 2] = v & 255; continue; }
+    const r = R / 255, g = G / 255, b = B / 255;
+    // _rgbToHsl 펼침
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h, s;
+    if (max === min) { h = 0; s = 0; }
+    else {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if      (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else                h = (r - g) / d + 4;
+      h = h / 6;
+    }
     const nh = ((h + hShift) % 1 + 1) % 1;
     const ns = Math.max(0, Math.min(1, s * sFact));
     const nl = Math.max(0, Math.min(1, l + lShift));
-    [r, g, b] = _hslToRgb(nh, ns, nl);
-    data[i]     = Math.round(r * 255);
-    data[i + 1] = Math.round(g * 255);
-    data[i + 2] = Math.round(b * 255);
+    // _hslToRgb 펼침
+    let or, og, ob;
+    if (ns === 0) { or = og = ob = nl; }
+    else {
+      const q = nl < 0.5 ? nl * (1 + ns) : nl + ns - nl * ns;
+      const p = 2 * nl - q;
+      or = _hue2rgb(p, q, nh + 1 / 3); og = _hue2rgb(p, q, nh); ob = _hue2rgb(p, q, nh - 1 / 3);
+    }
+    const o0 = Math.round(or * 255), o1 = Math.round(og * 255), o2 = Math.round(ob * 255);
+    // Uint8ClampedArray 에 넣을 때와 같은 값으로 자른다(기억표에 넣는 값 = 실제 쓰인 값)
+    const c0 = o0 < 0 ? 0 : o0 > 255 ? 255 : o0, c1 = o1 < 0 ? 0 : o1 > 255 ? 255 : o1, c2 = o2 < 0 ? 0 : o2 > 255 ? 255 : o2;
+    data[i] = c0; data[i + 1] = c1; data[i + 2] = c2;
+    memo.keys[slot] = key; memo.vals[slot] = (c0 << 16) | (c1 << 8) | c2;
   }
 }
 
@@ -109,6 +136,9 @@ export function applyCurves(data, curves) {
 }
 
 // 기본 보정: brightness(%), contrast(%), saturation(%), hue(°) — 픽셀 수준 계산
+// R39: 결과 바이트는 예전과 같다(tests/helpers/adjust-ref-r38.js 와 비교 테스트).
+//   - 채도·색조가 없으면(밝기·대비만) 채널마다 독립이라 256칸 표를 같은 식으로 미리 만들어 쓴다.
+//   - 채도·색조가 있으면 같은 식을 배열 없이 펼쳐 계산하고, 같은 색은 기억표로 다시 쓴다.
 function _applyBasic(data, adjust) {
   const brightness = adjust.brightness ?? 100;
   const contrast   = adjust.contrast   ?? 100;
@@ -123,28 +153,79 @@ function _applyBasic(data, adjust) {
   const noB = bFact === 1, noC = cFact === 1, noS = sFact === 1, noH = hShift === 0;
   if (noB && noC && noS && noH) return;
 
+  // 밝기·대비만: 채널 독립 → 표
+  if (noS && noH) {
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      let x = v / 255;
+      if (!noB) x *= bFact;
+      if (!noC) x = (x - 0.5) * cFact + 0.5;
+      lut[v] = Math.round(Math.max(0, Math.min(255, x * 255)));
+    }
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      data[i] = lut[data[i]]; data[i + 1] = lut[data[i + 1]]; data[i + 2] = lut[data[i + 2]];
+    }
+    return;
+  }
+
+  const memo = _memo(`basic:${bFact}:${cFact}:${sFact}:${hShift}`);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
+    const R = data[i], G = data[i + 1], B = data[i + 2];
+    const key = (R << 16) | (G << 8) | B;
+    const slot = Math.imul(key, 0x9E3779B1) >>> _MEMO_SHIFT;
+    if (memo.keys[slot] === key) { const v = memo.vals[slot]; data[i] = v >>> 16; data[i + 1] = (v >>> 8) & 255; data[i + 2] = v & 255; continue; }
 
-    let r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
-
+    let r = R / 255, g = G / 255, b = B / 255;
     if (!noB) { r *= bFact; g *= bFact; b *= bFact; }
     if (!noC) {
       r = (r - 0.5) * cFact + 0.5;
       g = (g - 0.5) * cFact + 0.5;
       b = (b - 0.5) * cFact + 0.5;
     }
-    if (!noS || !noH) {
-      let [h, s, l] = _rgbToHsl(Math.max(0, Math.min(1, r)), Math.max(0, Math.min(1, g)), Math.max(0, Math.min(1, b)));
-      if (!noS) s = Math.max(0, Math.min(1, s * sFact));
-      if (!noH) h = ((h + hShift) % 1 + 1) % 1;
-      [r, g, b] = _hslToRgb(h, s, l);
+    // _rgbToHsl(clamp01(r), clamp01(g), clamp01(b)) 펼침
+    const cr = Math.max(0, Math.min(1, r)), cg = Math.max(0, Math.min(1, g)), cb = Math.max(0, Math.min(1, b));
+    const max = Math.max(cr, cg, cb), min = Math.min(cr, cg, cb);
+    const l = (max + min) / 2;
+    let h, s;
+    if (max === min) { h = 0; s = 0; }
+    else {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if      (max === cr) h = (cg - cb) / d + (cg < cb ? 6 : 0);
+      else if (max === cg) h = (cb - cr) / d + 2;
+      else                 h = (cr - cg) / d + 4;
+      h = h / 6;
     }
-
-    data[i]     = Math.round(Math.max(0, Math.min(255, r * 255)));
-    data[i + 1] = Math.round(Math.max(0, Math.min(255, g * 255)));
-    data[i + 2] = Math.round(Math.max(0, Math.min(255, b * 255)));
+    if (!noS) s = Math.max(0, Math.min(1, s * sFact));
+    if (!noH) h = ((h + hShift) % 1 + 1) % 1;
+    // _hslToRgb 펼침
+    if (s === 0) { r = g = b = l; }
+    else {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      r = _hue2rgb(p, q, h + 1 / 3); g = _hue2rgb(p, q, h); b = _hue2rgb(p, q, h - 1 / 3);
+    }
+    const c0 = Math.round(Math.max(0, Math.min(255, r * 255)));
+    const c1 = Math.round(Math.max(0, Math.min(255, g * 255)));
+    const c2 = Math.round(Math.max(0, Math.min(255, b * 255)));
+    data[i] = c0; data[i + 1] = c1; data[i + 2] = c2;
+    memo.keys[slot] = key; memo.vals[slot] = (c0 << 16) | (c1 << 8) | c2;
   }
+}
+
+// R39: 색 기억표(직접 사상, 65536칸 = 512KB). 같은 RGB 는 같은 결과라 다시 계산하지 않는다.
+//   같은 보정 설정이 이어지면(재생 중 매 프레임) 표를 그대로 두어 앞 프레임에서 계산한 색을 다시 쓴다. 설정이 바뀌면 비운다.
+//   applyHSL·_applyBasic 은 서로 다른 설정 열쇠를 쓰므로 표를 공유해도 섞이지 않는다(열쇠가 바뀌면 비움).
+const _MEMO_BITS = 16;
+const _MEMO_SHIFT = 32 - _MEMO_BITS;
+const _memoKeys = new Int32Array(1 << _MEMO_BITS).fill(-1);
+const _memoVals = new Int32Array(1 << _MEMO_BITS);
+let _memoSig = null;
+function _memo(sig) {
+  if (sig !== _memoSig) { _memoKeys.fill(-1); _memoSig = sig; }
+  return { keys: _memoKeys, vals: _memoVals };
 }
 
 // 3회 박스 블러(가우시안 근사) — ctx.filter 대신 픽셀 직접 계산
