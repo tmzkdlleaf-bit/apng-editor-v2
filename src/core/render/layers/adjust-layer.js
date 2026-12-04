@@ -15,6 +15,11 @@ export function renderAdjustLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
 
   // 빠른 경로: 가리기·효과 없음, 불투명도 1, 보통 블렌드 → 기존과 픽셀 동일.
   if (!hasFx && !hasMask && Math.abs(totalAlpha - 1) < 1e-6 && blendNormal) {
+    // R41: GPU 프레임이면 보정 셰이더로(흐림 없을 때). 못 하면 화면 전체를 받아 CPU 로.
+    if (rctx.gpuAdjust && outputCtx === rctx.mainCtx) {
+      if (!(layer.adjust?.blur > 0) && rctx.gpuAdjust(layer.adjust ?? {})) { cache.incAdjustCount(); return; }
+      rctx.gpuNeedBackdrop();
+    }
     const id = outputCtx.getImageData(0, 0, width, height);
     applyAdjust(id, layer.adjust);
     if (layer.adjust?.blur > 0) applyBlur(id, layer.adjust.blur * (worldTr.scale ?? 1));
@@ -24,6 +29,7 @@ export function renderAdjustLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
   }
 
   // 1) 아래 화면 사본
+  if (rctx.gpuNeedBackdrop && outputCtx === rctx.mainCtx) rctx.gpuNeedBackdrop();   // R41
   const snap = pool.borrow(width, height);
   const sc = snap.getContext('2d');
   sc.setTransform(1, 0, 0, 1, 0, 0);

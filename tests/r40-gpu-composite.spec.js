@@ -109,7 +109,7 @@ test.describe('R40 GPU 합성', () => {
       return { s: stat(c.px, g.px), runs: g.runs, mid: at(g.px, 100, 100), left: at(g.px, 60, 100), right: at(g.px, 150, 100) };
     }, STAT);
     expect(r.s.max).toBeLessThanOrEqual(1);
-    expect(r.runs).toBe(2);                      // 글자(도형) 앞뒤로 GPU 합성 두 번
+    expect(r.runs).toBe(1);                      // R41: 한 프레임 = GPU 판 한 번(도형은 판에 올려 같은 판에서 겹침)
     expect(r.mid).toEqual([0, 0, 255]);          // 맨 위는 파랑
     expect(r.left).toEqual([255, 0, 0]);
     expect(r.right).toEqual([0, 0, 255]);

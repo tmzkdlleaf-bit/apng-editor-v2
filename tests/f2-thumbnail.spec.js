@@ -16,6 +16,12 @@ test('F2-4 — 레이어 행에 썸네일 표시', async ({ page }) => {
 test('F2-4 — 스크럽 24프레임 동안 썸네일 렌더 0회', async ({ page }) => {
   await openApp(page);
   await page.waitForFunction(() => !!window.__thumbnailer);
+  // 최초 빌드(글꼴·소재가 늦게 와서 다시 그리는 것 포함)가 멎을 때까지 기다린다 — 300ms 동안 렌더 수가 그대로면 멎은 것.
+  //   (R41 에서 고침: 늦게 끝난 최초 빌드가 스크럽 중 렌더로 잡혀 10번에 3번꼴로 실패하던 시험)
+  await page.evaluate(async () => {
+    let last = -1;
+    for (let i = 0; i < 50; i++) { const n = window.__thumbnailer.renders; if (n === last) break; last = n; await new Promise((r) => setTimeout(r, 300)); }
+  });
   // 최초 빌드 후 카운터 리셋
   const before = await page.evaluate(() => { window.__thumbnailer.resetRenders(); return window.__thumbnailer.renders; });
   expect(before).toBe(0);

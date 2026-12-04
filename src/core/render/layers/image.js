@@ -102,7 +102,7 @@ export function renderImageLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
           m: matrixFor(rctx.baseMatrix, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) }, bW * ax, bH * ay) });
         return;
       }
-      rctx.gpuFlush();
+      rctx.gpuFlush(!!worldTr.brightness);   // R41: 밝기 채널은 아래 화면까지 칠한다(source-atop) → 화면 전체를 받아 CPU 로
     }
     outputCtx.save();
     applyTransform(outputCtx, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) });

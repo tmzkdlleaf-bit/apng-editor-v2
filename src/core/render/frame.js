@@ -13,7 +13,7 @@ import { createTexturePool } from './gpu/textures.js';
 import { createUploader }    from './gpu/upload.js';
 import { createGpuBlur }     from './gpu/blur.js';
 import { createGpuCompositor } from './gpu/composite.js';
-import { gpuCandidate, matrixFor } from './gpu/eligible.js';
+import { createGpuFrame, gpuBlendSupported } from './gpu/frame-gpu.js';
 
 import { renderImageLayer }    from './layers/image.js';
 import { renderAnimLayer }     from './layers/anim.js';
@@ -33,6 +33,11 @@ import { renderEffectLayer }   from './layers/effect.js';
 //   readFrequently: boolean (선택, 기본 true) — R34c-0. 작업 캔버스에 willReadFrequently 를 준다. false 로 끈다.
 //   renderer: 'cpu' | 'gpu' (선택, 기본 'cpu') — 'gpu' 인데 WebGL2 가 없으면 조용히 CPU 로 동작한다.
 //     R34a 단계: GPU 는 아직 흐림(blur)만 담당한다. 합성·효과는 CPU. stats().renderer 에 실제 쓴 값을 남긴다.
+// R41: 섞기 모드를 GPU 셰이더로 얹을 수 있는 레이어 종류 — 결과를 그림 한 장(같은 크기)으로 출력에 얹는 렌더러만.
+//   글자는 크게 그린 것을 줄여 얹어서(가장자리 값이 8비트로 한 번 더 반올림됨) 가장자리가 4~5 까지 달라진다 → 되가져와 CPU.
+//   도형은 칠·테두리를 따로 얹고, 인스턴스·보정은 아래를 읽거나 여러 번 얹을 수 있어 되가져와 CPU 로 그린다.
+const _GPU_BLEND_TYPES = new Set(['image', 'anim', 'effect', 'group']);
+
 export function createRenderEngine(opts = {}) {
   const { createCanvas, effects, assets, motions, maxCachePx, renderer, readFrequently } = opts;
   // R38: 시간 재기(기본 꺼짐). 켜면 레이어마다 "자기 시간"(자식 제외)을 종류·효과별로 모은다. 그림 결과는 같다.
@@ -236,50 +241,165 @@ export function createRenderEngine(opts = {}) {
       });
     };
 
-    // R40: GPU 합성 — 이어진 단순 이미지 레이어를 모아 GPU 로 한 번에 그린다. GPU 가 꺼져 있으면 아래는 예전과 같다.
-    const comp = _activeComp();
-    if (comp) {
-      const run = [];
-      rctx.mainCtx = ctx;
-      rctx.baseMatrix = ctx.getTransform();
-      rctx.gpuSink = (item) => { run.push(item); };
-      rctx.gpuFlush = () => {
-        if (!run.length) return;
-        const t0 = _profile ? performance.now() : 0;
-        comp.begin(width, height);
-        for (const it of run) comp.draw(it);
-        const glc = comp.end();
-        run.length = 0;
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = 1;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(glc, 0, 0, width, height, 0, 0, width, height);
-        ctx.restore();
-        if (_profile) {
-          try { ctx.getImageData(0, 0, 1, 1); } catch {}
-          const e = _profile.byKey['GPU 합성'] ?? (_profile.byKey['GPU 합성'] = { ms: 0, count: 0 });
-          e.ms += performance.now() - t0; e.count++;
-        }
-      };
+    // R41: GPU 프레임 — 한 프레임을 GPU 판 위에서 겹치고 맨 끝에 한 번만 CPU 캔버스로 되가져온다.
+    //   GPU 가 꺼져 있으면 아래 for 문은 예전(CPU)과 같다.
+    const gf = _activeFrame();
+    if (!gf) {
+      for (const layerId of doc.order) {
+        const layer = doc.layers[layerId];
+        if (!layer || layer.visible === false) continue;
+        // 레이어 하나가 터져도 프레임 전체가 멈추지 않게 그 레이어만 건너뛴다(R7-6). 경고는 한 번만.
+        try { _renderLayer(ctx, layer, _IDENTITY_TR, rctx); }
+        catch (err) { _warnLayerError(layer?.id, err); }
+      }
+      return;
     }
+    _renderGpuFrame(ctx, doc, rctx, gf, width, height);
+  }
+
+  // R41: GPU 프레임 그리기.
+  //   판(stage, CPU 캔버스) 상태: 'empty' | 'over'(투명 바탕에 그린 레이어 — GPU 판 위에 보통 겹치기로 얹을 것)
+  //                               | 'full'(GPU 판 전체를 되가져와 그 위에 그림 — 다시 올려 GPU 판을 바꿀 것)
+  //   - 이미지 레이어(gpuSink): 판을 먼저 비우고 GPU 판에 바로 그린다.
+  //   - 아래를 읽지 않는 CPU 레이어(보통 섞기): 판에 그린다('over').
+  //   - 섞기 모드 레이어(그림 한 장으로 얹는 종류): 보통 섞기로 따로 그려 GPU 섞기 셰이더로 얹는다.
+  //   - 보정 레이어(빠른 경로): GPU 보정 셰이더. 그 밖에 아래를 읽는 레이어: 되가져와('full') CPU 로 그린다.
+  function _renderGpuFrame(ctx, doc, rctx, gf, width, height) {
+    const { frame: fr, comp } = gf;
+    const base = ctx.getTransform();
+    const stage = pool.borrow(width, height);
+    const sc = stage.getContext('2d');
+    let state = 'empty', sinks = 0;
+    let gpuDirty = false;   // GPU 판에 무언가 그렸나. 아직 아니면 판(stage)이 곧 화면 전체 — 올리기·되가져오기를 건너뛴다.
+    const prof = (key, fn) => {
+      if (!_profile) return fn();
+      try { sc.getImageData(0, 0, 1, 1); } catch {}
+      const t0 = performance.now();
+      const r = fn();
+      fr.sync();
+      const e = _profile.byKey[key] ?? (_profile.byKey[key] = { ms: 0, count: 0 });
+      e.ms += performance.now() - t0; e.count++;
+      if (_pstack.length) _pstack[_pstack.length - 1] += performance.now() - t0;
+      return r;
+    };
+    const resetStage = () => {
+      sc.setTransform(1, 0, 0, 1, 0, 0);
+      sc.globalAlpha = 1; sc.globalCompositeOperation = 'source-over';
+      sc.clearRect(0, 0, width, height);
+    };
+    const flushStage = () => {
+      if (state === 'empty') return;
+      const s = state;
+      prof('GPU 올리기', () => { if (s === 'over' && gpuDirty) fr.compositeCanvas(stage, 'normal'); else fr.replaceFromCanvas(stage); });
+      resetStage(); sc.setTransform(base);
+      state = 'empty'; gpuDirty = true;
+    };
+    // 판에 지금까지의 화면 전체를 받는다(아래를 읽는 CPU 그리기 전에)
+    const materialize = () => {
+      if (state === 'full') return;
+      if (!gpuDirty) { state = 'full'; return; }   // GPU 판이 비어 있으면 판이 이미 화면 전체
+      flushStage();
+      prof('GPU 되가져오기', () => {
+        fr.present();
+        resetStage();
+        sc.drawImage(comp.canvas, 0, 0, width, height, 0, 0, width, height);
+      });
+      sc.setTransform(base);
+      state = 'full';
+    };
+
+    comp.newFrame(width, height);
+    fr.begin(width, height);
+    // 배경(단색)은 판에 그려 첫 GPU 동작 때 함께 올린다
+    resetStage();
+    const bg = doc.meta.background;
+    if (bg && bg.type === 'solid' && bg.color) { sc.fillStyle = bg.color; sc.fillRect(0, 0, width, height); state = 'over'; }
+    sc.setTransform(base);
+
+    rctx.mainCtx = sc;
+    rctx.baseMatrix = base;
+    rctx.gpuSink = (item) => {
+      flushStage();
+      fr.drawInto(comp.bounds(item), (back) => { comp.prepFbo(back); comp.draw(item); });
+      sinks++; gpuDirty = true;
+    };
+    // CPU 가 판에 그리기 직전. needBackdrop = 아래 화면을 읽는 그리기(예: 밝기 채널의 source-atop)
+    rctx.gpuFlush = (needBackdrop) => { if (needBackdrop) materialize(); else if (state === 'empty') state = 'over'; };
+    rctx.gpuNeedBackdrop = () => materialize();
+    rctx.gpuAdjust = (adj) => {
+      if (state === 'full') return false;       // 이미 CPU 에 전체가 있으면 CPU 로(왕복이 더 늘지 않게)
+      flushStage();
+      prof('GPU 보정', () => fr.adjust(adj));
+      gpuDirty = true;
+      return true;
+    };
 
     for (const layerId of doc.order) {
       const layer = doc.layers[layerId];
       if (!layer || layer.visible === false) continue;
-      // R40: GPU 로 갈 수 있는 레이어가 아니면, 모아 둔 GPU 그림을 먼저 얹고 CPU 로 그린다(순서 유지).
-      if (comp && !gpuCandidate(layer, f, effects)) rctx.gpuFlush();
-      // 레이어 하나가 터져도 프레임 전체가 멈추지 않게 그 레이어만 건너뛴다(R7-6). 경고는 한 번만.
-      try { _renderLayer(ctx, layer, _IDENTITY_TR, rctx); }
-      catch (err) { _warnLayerError(layer?.id, err); }
+      try {
+        const blend = layer.blend && layer.blend !== 'normal' ? layer.blend : null;
+        if (!blend) {
+          // 판에 그려질 수 있으면 'over' 로. 이미지 종류는 GPU 로 갔으면(sinks 증가) 판이 비어 있다 — 쓸데없는 올리기를 막는다.
+          //   아래를 읽는 레이어는 각 렌더러가 gpuNeedBackdrop 을 부른다.
+          const img = layer.type === 'image' || layer.type === 'anim';
+          if (!img && layer.type !== 'adjust' && state === 'empty') state = 'over';
+          const n0 = sinks;
+          _renderLayer(sc, layer, _IDENTITY_TR, rctx);
+          if (img && sinks === n0 && state === 'empty') state = 'over';
+        } else if (_GPU_BLEND_TYPES.has(layer.type) && gpuBlendSupported(blend)) {
+          // 보통 섞기로 따로 그린 뒤 GPU 섞기 셰이더로 얹는다(그림 한 장으로 얹는 레이어라 결과가 같다)
+          flushStage();
+          const own = pool.borrow(width, height);
+          const oc = own.getContext('2d');
+          oc.setTransform(base);
+          _renderLayer(oc, { ...layer, blend: 'normal' }, _IDENTITY_TR, rctx);
+          prof('GPU 올리기', () => { if (gpuDirty) fr.compositeCanvas(own, blend); else fr.replaceFromCanvas(own); });
+          pool.release(own);
+          gpuDirty = true;
+        } else {
+          materialize();
+          _renderLayer(sc, layer, _IDENTITY_TR, rctx);
+        }
+      } catch (err) { _warnLayerError(layer?.id, err); }
     }
-    if (comp) rctx.gpuFlush();
+
+    // 끝: GPU 판을 한 번 되가져와 출력 캔버스에 얹는다
+    if (state === 'full' || !gpuDirty) {
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(stage, 0, 0);
+      ctx.restore();
+    } else {
+      flushStage();
+      prof('GPU 되가져오기', () => {
+        fr.present();
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(comp.canvas, 0, 0, width, height, 0, 0, width, height);
+        ctx.restore();
+      });
+    }
+    pool.release(stage);
+    rctx.mainCtx = rctx.gpuSink = rctx.gpuFlush = rctx.gpuNeedBackdrop = rctx.gpuAdjust = null;
+  }
+
+  // R41: 지금 쓸 GPU 프레임(합성기 + 프레임 판). 잃었으면 CPU 로 영구 전환.
+  function _activeFrame() {
+    const comp = _activeComp();
+    if (!comp) return null;
+    if (!_gpu.frame) {
+      try { _gpu.frame = createGpuFrame(comp.gl, comp.texPool, comp.canvas); }
+      catch (err) { if (typeof console !== 'undefined') console.warn('GPU 프레임 준비 실패 — CPU 로 동작합니다.', err); _gpu.comp.dispose(); _gpu.comp = null; return null; }
+    }
+    return { comp, frame: _gpu.frame };
   }
 
   // R40: 지금 쓸 GPU 합성기. 잃었으면 CPU 로 영구 전환.
   function _activeComp() {
     if (!_gpu?.comp) return null;
-    if (_gpu.comp.isLost()) { _gpu.comp.dispose(); _gpu.comp = null; return null; }
+    if (_gpu.comp.isLost()) { _gpu.frame?.dispose(); _gpu.frame = null; _gpu.comp.dispose(); _gpu.comp = null; return null; }
     return _gpu.comp;
   }
 
@@ -468,7 +588,7 @@ export function createRenderEngine(opts = {}) {
       readFrequently: _readFrequently,                  // R34c-0: 작업 캔버스 willReadFrequently(기본 켜짐)
       gpuUploads:   _gpu ? _gpu.uploader.uploads   : 0, // GPU↔CPU 왕복 횟수(성능 보고용)
       gpuDownloads: _gpu ? _gpu.uploader.downloads : 0,
-      gpuComposite: _gpu?.comp ? _gpu.comp.stats() : null,   // R40: GPU 합성 횟수·올린 텍스처
+      gpuComposite: _gpu?.comp ? { ..._gpu.comp.stats(), frame: _gpu.frame ? _gpu.frame.stats() : null } : null,   // R40·R41: GPU 합성 횟수·올린 텍스처·판 올리기·보정·되가져오기
     };
   }
 
@@ -480,6 +600,7 @@ export function createRenderEngine(opts = {}) {
   function dispose() {
     pool.clear();
     cache.invalidate();
+    if (_gpu?.frame) { _gpu.frame.dispose(); _gpu.frame = null; }
     if (_gpu?.comp) { _gpu.comp.dispose(); _gpu.comp = null; }
   }
 
