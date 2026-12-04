@@ -633,3 +633,7 @@
 .expr-examples { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .expr-foot { display: flex; align-items: center; gap: var(--sp-2); }
 .expr-help { flex: 1; color: var(--faint); font-size: var(--fs-1); word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 3D(R45) */
+.three-d-switch { display: flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-2); cursor: pointer; }
+.three-d-hint { color: var(--faint); font-size: var(--fs-1); word-break: keep-all; }

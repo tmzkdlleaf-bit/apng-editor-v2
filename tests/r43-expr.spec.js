@@ -203,8 +203,8 @@ test.describe('R43 익스프레션', () => {
     expect(r.keptFx).toEqual({ on: true, src: '0.3' });
     expect(r.keptCam).toEqual({ on: true, src: 'frame' });
     expect(r.cleared).toBe(false);
-    expect(r.ver).toBe(12);
-    expect(r.CURRENT_VERSION).toBe(12);
+    expect(r.ver).toBe(13);   // R45: 최신 13
+    expect(r.CURRENT_VERSION).toBe(13);
     expect(r.badRemoved).toBe(true);
   });
 

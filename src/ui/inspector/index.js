@@ -12,6 +12,7 @@ import { createAnimSection } from './info-sections.js';
 import { createAudioSection } from './audio-section.js';
 import { createGroupSection } from './group-section.js';
 import { createCameraSection } from './camera-section.js';
+import { createThreeDSection } from './three-d-section.js';
 import { createInstanceSection } from './instance-section.js';
 import { createMotionSection } from './motion-section.js';
 import { makePlaceholderSection }  from './section-shell.js';
@@ -46,6 +47,7 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
 
   // 섹션 (순서 고정)
   const layout     = createLayoutSection(store, editorState);        // 배치
+  const threeD     = createThreeDSection(store, editorState);        // 3D(R45)
   const motion     = createMotionSection(store, editorState);        // 움직임(F3)
   const appearance = createAppearanceSection(store, editorState);    // 모습
   const shape      = createShapeSection(store, editorState);         // 도형(F1)
@@ -63,11 +65,11 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
   const align      = createAlignSection(store, editorState);         // 정렬
   const audio      = createAudioSection(store, editorState);         // 소리(R36)
 
-  const sections = [layout, motion, appearance, shape, text, anim, audio, group, instance, adjust, tint, matte, masks, outline, exit, camera, align];
+  const sections = [layout, threeD, motion, appearance, shape, text, anim, audio, group, instance, adjust, tint, matte, masks, outline, exit, camera, align];
   // 스스로 display 를 관리하는 섹션 — 인스펙터의 블랭킷 토글이 전혀 건드리지 않는다
   // (레이어 타입/카메라 키 유무에 따라 각자 숨김/표시).
   // 효과(effect)·효과 쌓기(fxStack)는 R23b 에서 "효과 컨트롤" 탭으로 옮겼다.
-  const selfManaged = new Set([audio, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera]);
+  const selfManaged = new Set([threeD, audio, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera]);
   for (const s of sections) scrollEl.appendChild(s.el);
   scrollEl.appendChild(emptyEl);
 

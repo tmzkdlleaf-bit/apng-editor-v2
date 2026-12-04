@@ -2,6 +2,8 @@
 import { evalCamera } from '../anim/evaluate.js';
 import { localWithFollow } from '../anim/world.js';
 import { composeTransforms, applyCamera, cameraScreenTr } from './matrix.js';
+import { is3D, eval3D, mul3, fromAffine } from '../anim/three-d.js';
+import { drawPerspective } from './persp.js';
 import { blendToComposite } from './blend.js';
 
 const _IDENTITY_TR = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, alpha: 1 };
@@ -484,6 +486,23 @@ export function createRenderEngine(opts = {}) {
     const isFullEffect = (type === 'effect') && (!layer.scope || layer.scope === 'full');
     const screenTr = isFullEffect ? worldTr : applyCamera(worldTr, camScr);
     const sTr = _scaleWorldTr(screenTr, renderScale);
+
+    // R45: 3D 레이어 — 깊이·X/Y 회전이 하나라도 있으면 원근으로 그린다(모두 0 이면 아래 2D 경로 그대로 = 픽셀 동일).
+    if (!isFullEffect && is3D(layer)) {
+      const t3 = eval3D(doc, layer, f);
+      if (t3 && (t3.z || t3.rx || t3.ry)) {
+        const T = outputCtx.getTransform();
+        const rs = renderScale || 1;
+        const A = mul3(fromAffine(T), [rs * camScr.z, 0, rs * camScr.tx, 0, rs * camScr.z, rs * camScr.ty, 0, 0, 1]);
+        const flatLayer = (layer.blend && layer.blend !== 'normal') ? { ...layer, blend: 'normal' } : layer;
+        drawPerspective(outputCtx, {
+          doc, P: { x: worldTr.x ?? 0, y: worldTr.y ?? 0 }, t3, A, pool: rctx.pool,
+          alpha: totalAlpha, blend: layer.blend,
+          drawFlat: (fc) => _drawLeafAt(fc, flatLayer, type, sTr, 1, rctx),
+        });
+        return;
+      }
+    }
 
     // R20-C: 움직임 번짐 — 문서·레이어 스위치가 둘 다 켜진 leaf(image/anim/text/shape)만.
     if (_blurActive(doc, layer, type) && _drawLeafBlur(outputCtx, layer, type, parentTr, totalAlpha, rctx)) return;

@@ -18,7 +18,7 @@ const _TYPE_ICON = {
   group: 'type-group', anim: 'type-anim', adjust: 'type-adjust', instance: 'type-instance', audio: 'type-audio',
 };
 
-const _EXPR_LABEL = { 'transform.x': '위치 X', 'transform.y': '위치 Y', 'transform.scale': '크기', 'transform.scaleX': '가로', 'transform.scaleY': '세로', 'transform.rotation': '회전', 'transform.alpha': '불투명도' };
+const _EXPR_LABEL = { 'transform.x': '위치 X', 'transform.y': '위치 Y', 'transform.scale': '크기', 'transform.scaleX': '가로', 'transform.scaleY': '세로', 'transform.rotation': '회전', 'transform.alpha': '불투명도', 'transform.z': '깊이(Z)', 'transform.rotationX': 'X 회전', 'transform.rotationY': 'Y 회전' };
 function _exprLabel(path) { return _EXPR_LABEL[path] ?? path.split('.').pop(); }
 
 export function initLayerList(containerEl, store, editorState, deps = {}) {

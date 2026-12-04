@@ -4,7 +4,7 @@ import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 
-export const CURRENT_VERSION = 12;
+export const CURRENT_VERSION = 13;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -124,6 +124,10 @@ const MIGRATIONS = {
   // v11 → v12 (R43): 움직일 수 있는 값에 익스프레션(prop.expr = { on, src }) 추가. 예전 문서에는 식이 없고,
   //   식이 없으면 값 계산이 예전과 같다(픽셀 동일). 올림만.
   11: (doc) => ({ ...doc, version: 12 }),
+
+  // v12 → v13 (R45): 3D 레이어(layer.threeD + transform.z/rotationX/rotationY). 예전 문서에는 없고,
+  //   없으면 2D 그대로(픽셀 동일). 올림만.
+  12: (doc) => ({ ...doc, version: 13 }),
 };
 
 export function migrate(doc) {
@@ -198,7 +202,10 @@ export function normalizeDoc(doc) {
     const tr = (layer.transform && typeof layer.transform === 'object') ? layer.transform : {};
     const transform = {};
     for (const k of Object.keys(_TR_DEFAULTS)) transform[k] = _prop(tr[k], _TR_DEFAULTS[k]);
+    // R45: 3D 값은 있을 때만 남긴다(없으면 0). 3D 스위치는 참거짓으로.
+    for (const k of ['z', 'rotationX', 'rotationY']) if (tr[k] != null) transform[k] = _prop(tr[k], 0);
     layers[id] = { ...layer, transform };
+    if ('threeD' in layer) layers[id].threeD = !!layer.threeD;
     // R36: 소리 레이어 설정 빈자리 채우기(깨진 파일이 재생·내보내기에서 터지지 않게).
     if (layer.type === 'audio') {
       const a = (layer.audio && typeof layer.audio === 'object') ? layer.audio : {};

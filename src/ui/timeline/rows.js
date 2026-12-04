@@ -8,6 +8,9 @@ export const TRANSFORM_PROPS = [
   { path: 'transform.scale',    label: '크기' },
   { path: 'transform.rotation', label: '회전' },
   { path: 'transform.alpha',    label: '불투명도' },
+  { path: 'transform.z',         label: '깊이(Z)' },     // R45: 3D (키가 있을 때만 행이 생긴다)
+  { path: 'transform.rotationX', label: 'X 회전' },
+  { path: 'transform.rotationY', label: 'Y 회전' },
 ];
 
 function _hasKeys(prop) {

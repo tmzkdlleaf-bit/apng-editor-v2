@@ -2,6 +2,7 @@
 //   (R23d item 12: commands.js 에서 종류별로 떼어냄, 동작 동일)
 import { newId, createLayer } from '../schema.js';
 import { listExprs, renameLayerInSrc } from '../../anim/expr.js';
+import { THREE_D_TYPES, THREE_D_KEYS } from '../../anim/three-d.js';
 import { localWithFollow } from '../../anim/world.js';
 import {
   _pa, _clone, _orderPath, _getOrder, _getAllDescendants, _isDescendantOrSelf,
@@ -75,6 +76,18 @@ export const layerCommands = {
 
     if (oldParentId !== (parentId ?? null)) {
       _pa(doc, patches, ['layers', id, 'parentId'], parentId ?? null);
+    }
+  },
+
+  // R45: 3D 켜기·끄기 { ids, on } — 그림 종류(이미지·움직이는 그림·글자·도형)만. 켤 때 깊이·X/Y 회전 값이 없으면 0 으로 만든다.
+  //   끄면 값은 남겨 둔다(다시 켜면 그대로). 되돌리기 1건.
+  set3D(doc, cmd, patches) {
+    const on = !!cmd.on;
+    for (const id of cmd.ids ?? []) {
+      const l = doc.layers[id];
+      if (!l || !THREE_D_TYPES.has(l.type)) continue;
+      if (!!l.threeD !== on) _pa(doc, patches, ['layers', id, 'threeD'], on);
+      if (on) for (const k of THREE_D_KEYS) if (!l.transform?.[k]) _pa(doc, patches, ['layers', id, 'transform', k], { value: 0, keys: [] });
     }
   },
 

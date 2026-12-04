@@ -143,7 +143,7 @@ export function createDoc({
 } = {}) {
   return {
     format:  'apng-editor',
-    version: 12,
+    version: 13,
     meta: {
       width, height, fps, frameCount,
       background: { type: 'transparent' },
