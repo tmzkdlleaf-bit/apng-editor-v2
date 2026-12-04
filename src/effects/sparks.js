@@ -6,6 +6,8 @@ import { fireTemp } from './_fx-real.js';
 
 export default {
   id: 'sparks',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '불티',
   category: '파티클',
   lightBg: true, // R27 밝은 배경용(테두리·진하게) 지원

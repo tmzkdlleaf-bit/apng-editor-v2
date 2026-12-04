@@ -66,6 +66,8 @@ function renderReal(ctx, env, p) {
 
 export default {
   id: 'lightning',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '번개',
   category: '날씨',
   description: '갈라지는 번갯불과 화면 번쩍임(폭풍·마법·공포 연출)',

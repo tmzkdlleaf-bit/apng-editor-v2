@@ -129,6 +129,8 @@ export default {
   id: 'rain',
   name: '비',
   category: '날씨',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   lightBg: true, // R27 밝은 배경용(테두리·진하게) 지원
   description: '빗줄기(바닥 물보라 포함 가능)',
   thumbnail: { frame: 6, bg: '#0a0e14' },

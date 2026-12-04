@@ -267,8 +267,10 @@ export function createRenderEngine(opts = {}) {
   function _renderGpuFrame(ctx, doc, rctx, gf, width, height) {
     const { frame: fr, comp } = gf;
     const base = ctx.getTransform();
-    const stage = pool.borrow(width, height);
-    const sc = stage.getContext('2d');
+    // R42: 출력 캔버스가 정확히 이 크기면 그것을 판으로 쓴다 — GPU 를 한 번도 안 쓰는 프레임(글자만 등)은 CPU 와 같은 비용.
+    const ownStage = !(ctx.canvas && ctx.canvas.width === width && ctx.canvas.height === height);
+    const stage = ownStage ? pool.borrow(width, height) : ctx.canvas;
+    const sc = ownStage ? stage.getContext('2d') : ctx;
     let state = 'empty', sinks = 0;
     let gpuDirty = false;   // GPU 판에 무언가 그렸나. 아직 아니면 판(stage)이 곧 화면 전체 — 올리기·되가져오기를 건너뛴다.
     const prof = (key, fn) => {
@@ -326,6 +328,18 @@ export function createRenderEngine(opts = {}) {
     // CPU 가 판에 그리기 직전. needBackdrop = 아래 화면을 읽는 그리기(예: 밝기 채널의 source-atop)
     rctx.gpuFlush = (needBackdrop) => { if (needBackdrop) materialize(); else if (state === 'empty') state = 'over'; };
     rctx.gpuNeedBackdrop = () => materialize();
+    // R42: 효과 레이어의 카메라 후처리(입자감·빛 번짐·얹기)를 GPU 에서. upload 는 효과가 그리는 중에(재료 캔버스가 살아 있을 때),
+    //   composite 는 효과가 끝난 뒤 순서대로 GPU 판에 얹는다.
+    rctx.gpuEffect = {
+      begin: (job) => prof('GPU 올리기', () => fr.effectBegin(job)),
+      small: (qw, qh) => prof('GPU 되가져오기', () => fr.effectSmall(qw, qh)),
+      finish: (job) => prof('GPU 올리기', () => fr.effectFinish(job)),
+      composite: (h, o) => {
+        flushStage();
+        prof('GPU 효과 후처리', () => fr.effectPost(h, o));
+        sinks++; gpuDirty = true;
+      },
+    };
     rctx.gpuAdjust = (adj) => {
       if (state === 'full') return false;       // 이미 CPU 에 전체가 있으면 CPU 로(왕복이 더 늘지 않게)
       flushStage();
@@ -342,7 +356,7 @@ export function createRenderEngine(opts = {}) {
         if (!blend) {
           // 판에 그려질 수 있으면 'over' 로. 이미지 종류는 GPU 로 갔으면(sinks 증가) 판이 비어 있다 — 쓸데없는 올리기를 막는다.
           //   아래를 읽는 레이어는 각 렌더러가 gpuNeedBackdrop 을 부른다.
-          const img = layer.type === 'image' || layer.type === 'anim';
+          const img = layer.type === 'image' || layer.type === 'anim' || layer.type === 'effect';   // R42: 효과도 GPU 로 바로 얹힐 수 있다
           if (!img && layer.type !== 'adjust' && state === 'empty') state = 'over';
           const n0 = sinks;
           _renderLayer(sc, layer, _IDENTITY_TR, rctx);
@@ -366,10 +380,12 @@ export function createRenderEngine(opts = {}) {
 
     // 끝: GPU 판을 한 번 되가져와 출력 캔버스에 얹는다
     if (state === 'full' || !gpuDirty) {
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(stage, 0, 0);
-      ctx.restore();
+      if (ownStage) {
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(stage, 0, 0);
+        ctx.restore();
+      }
     } else {
       flushStage();
       prof('GPU 되가져오기', () => {
@@ -381,8 +397,8 @@ export function createRenderEngine(opts = {}) {
         ctx.restore();
       });
     }
-    pool.release(stage);
-    rctx.mainCtx = rctx.gpuSink = rctx.gpuFlush = rctx.gpuNeedBackdrop = rctx.gpuAdjust = null;
+    if (ownStage) pool.release(stage);
+    rctx.mainCtx = rctx.gpuSink = rctx.gpuFlush = rctx.gpuNeedBackdrop = rctx.gpuAdjust = rctx.gpuEffect = null;
   }
 
   // R41: 지금 쓸 GPU 프레임(합성기 + 프레임 판). 잃었으면 CPU 로 영구 전환.

@@ -9,6 +9,8 @@ const bump = (t, a, b, c) => (t <= a || t >= c) ? 0 : t < b ? (t - a) / (b - a) 
 
 export default {
   id: 'critical-burst',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '크리티컬 금빛 폭발',
   category: '전환',
   once: true,

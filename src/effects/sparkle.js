@@ -28,6 +28,8 @@ export default {
   id: 'sparkle',
   name: '반짝임',
   category: '빛',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   lightBg: true, // R27 밝은 배경용(테두리·진하게) 지원
   description: '별 모양 반짝임이 생겼다 사라진다',
   thumbnail: { frame: 6, bg: '#101826' },

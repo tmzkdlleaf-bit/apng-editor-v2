@@ -146,30 +146,35 @@ export function camera(ctx, env, p, draw, opt = {}) {
   draw(lc);
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.globalAlpha = 1; lc.globalCompositeOperation = 'source-over';
+  // R42: GPU 미리보기 — 입자감·빛 번짐을 늘리고 겹치는 화면 크기 작업을 GPU 가 한다(효과 레이어가 GPU 프레임에 바로 얹힘).
+  //   빛 번짐용 작은 사본(1/4 + 흐림)은 CPU 와 같은 코드로 만든다(입자감을 얹기 전 그림에서 — 차이는 허용 기준 안).
+  if (env.gpuCamera && ctx === env.rootCtx) {
+    const cam = env.gpuCamera;
+    const g = grain > 0 ? _grainTile(env, borrow) : null;
+    cam.begin({ layer, cw, ch, grainTile: g, grainAlpha: grain * 0.22, grainT2: GT * 2 });
+    let q = null, qw = 0, qh = 0;
+    if (bloom > 0) {
+      // 입자감이 있으면 1/4 사본도 입자감을 얹은 그림에서 GPU 로 만든다(CPU 와 같은 재료) — 작은 사본만 되읽는다.
+      const smallSrc = g ? cam.small(Math.max(1, Math.ceil(cw / 4)), Math.max(1, Math.ceil(ch / 4))) : null;
+      ({ q, qw, qh } = _bloomSmall(layer, cw, ch, env, opt, borrow, release, smallSrc));
+    }
+    cam.finish({ small: q, qw, qh, bloom });
+    if (q) release(q);
+    if (g) release(g);
+    release(layer);
+    return;
+  }
   if (grain > 0) applyGrain(lc, cw, ch, env, grain, borrow, release);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bloom > 0) {
-    const qw = Math.max(1, Math.ceil(cw / 4)), qh = Math.max(1, Math.ceil(ch / 4));
-    const q = borrow(qw, qh);
-    const qc = q.getContext('2d');
-    qc.imageSmoothingEnabled = true;
-    if ('imageSmoothingQuality' in qc) qc.imageSmoothingQuality = 'low';
-    qc.drawImage(layer, 0, 0, cw, ch, 0, 0, cw / 4, ch / 4);
-    const rad = (opt.bloomRad ?? Math.max(env.w, env.h) * 0.04) * scale / 4;
-    const a = blurToSmall(q, Math.max(1, rad * 0.35), borrow);
-    const b = blurToSmall(q, Math.max(1, rad), borrow);
-    qc.clearRect(0, 0, qw, qh);
-    qc.globalCompositeOperation = 'lighter';
-    qc.globalAlpha = 0.6; qc.drawImage(a.canvas, 0, 0, a.sw, a.sh, 0, 0, qw, qh);
-    qc.globalAlpha = 0.5; qc.drawImage(b.canvas, 0, 0, b.sw, b.sh, 0, 0, qw, qh);
-    qc.globalAlpha = 1; qc.globalCompositeOperation = 'source-over';
+    const { q, qw, qh } = _bloomSmall(layer, cw, ch, env, opt, borrow, release);
     ctx.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'low';
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = bloom;
     ctx.drawImage(q, 0, 0, qw, qh, 0, 0, qw * 4, qh * 4);
-    release(a.canvas); release(b.canvas); release(q);
+    release(q);
   }
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
@@ -178,10 +183,34 @@ export function camera(ctx, env, p, draw, opt = {}) {
   release(layer);
 }
 
+// 빛 번짐용 작은 사본: 1/4 로 줄여(쌍선형) 두 반지름으로 흐린 뒤 더하기로 합친다. 호출자가 q 를 release.
+//   smallSrc(R42): GPU 가 만든 1/4 사본(getImageData 만 되는 가짜 캔버스) — 있으면 줄이기를 건너뛴다.
+function _bloomSmall(layer, cw, ch, env, opt, borrow, release, smallSrc = null) {
+  const scale = env.scale ?? 1;
+  const qw = Math.max(1, Math.ceil(cw / 4)), qh = Math.max(1, Math.ceil(ch / 4));
+  const q = borrow(qw, qh);
+  const qc = q.getContext('2d');
+  if (!smallSrc) {
+    qc.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in qc) qc.imageSmoothingQuality = 'low';
+    qc.drawImage(layer, 0, 0, cw, ch, 0, 0, cw / 4, ch / 4);
+  }
+  const rad = (opt.bloomRad ?? Math.max(env.w, env.h) * 0.04) * scale / 4;
+  const a = blurToSmall(smallSrc ?? q, Math.max(1, rad * 0.35), borrow);
+  const b = blurToSmall(smallSrc ?? q, Math.max(1, rad), borrow);
+  qc.clearRect(0, 0, qw, qh);
+  qc.globalCompositeOperation = 'lighter';
+  qc.globalAlpha = 0.6; qc.drawImage(a.canvas, 0, 0, a.sw, a.sh, 0, 0, qw, qh);
+  qc.globalAlpha = 0.5; qc.drawImage(b.canvas, 0, 0, b.sw, b.sh, 0, 0, qw, qh);
+  qc.globalAlpha = 1; qc.globalCompositeOperation = 'source-over';
+  release(a.canvas); release(b.canvas);
+  return { q, qw, qh };
+}
+
 // 입자감: 프레임마다 다른 128×128 점 무늬 한 장을 2배로 늘려 타일처럼 깔고, 효과 안쪽에만(source-atop) 얹는다.
 //   어두운 점 위주(밝은 곳은 덜 보임). 매 프레임 전체 화면 크기로 만들지 않아 빠르다.
 const GT = 128;
-function applyGrain(lc, cw, ch, env, amt, borrow, release) {
+function _grainTile(env, borrow) {
   const g = borrow(GT, GT);
   const gc = g.getContext('2d');
   const img = gc.createImageData(GT, GT);
@@ -197,6 +226,10 @@ function applyGrain(lc, cw, ch, env, amt, borrow, release) {
     }
   }
   gc.putImageData(img, 0, 0);
+  return g;
+}
+function applyGrain(lc, cw, ch, env, amt, borrow, release) {
+  const g = _grainTile(env, borrow);
   lc.save();
   lc.globalCompositeOperation = 'source-atop';
   lc.globalAlpha = amt * 0.22;

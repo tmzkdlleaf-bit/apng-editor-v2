@@ -62,6 +62,83 @@ void main() {
   o = clamp(r, 0.0, 255.0) / 255.0;
 }`;
 
+// R42 효과 카메라 후처리 — _fx-real.js camera() + effect.js 얹기를 한 번에(2D 캔버스 Skia 정수 식에 맞춤).
+//   L = 효과 그림(재료 캔버스 크기), G = 입자감 무늬(128², 2배·줄마다 반 칸 어긋나게 깔림, source-atop),
+//   Q = 빛 번짐 작은 사본(1/4, 4배로 늘려 더하기), 결과 C = L' 위에 덮기(Q 확대 × 번짐) → 불투명도로 화면에 겹친다.
+const FS_POST = `#version 300 es
+precision highp float;
+uniform sampler2D uBack; uniform sampler2D uL; uniform sampler2D uQ; uniform sampler2D uG;
+uniform ivec2 uOff; uniform ivec2 uLSize; uniform ivec2 uQSize;
+uniform int uHasQ; uniform float uBloomA; uniform int uHasG; uniform float uGrainA; uniform int uT2;
+uniform float uAlpha;
+out vec4 o;
+vec4 f8(vec4 v) { return floor(v * 255.0 + 0.5); }
+vec4 qAt(ivec2 p) { return f8(texelFetch(uQ, clamp(p, ivec2(0), uQSize - 1), 0)); }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 c = p + uOff;
+  vec4 d = f8(texelFetch(uBack, p, 0));
+  vec4 C = vec4(0.0);
+  if (all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, uLSize))) {
+    vec4 L = f8(texelFetch(uL, c, 0));
+    if (uHasG == 1 && L.a > 0.0) {
+      int half_ = uT2 / 2;
+      int row = c.y / uT2;
+      int tx0 = -(row - (row / 2) * 2) * half_;
+      int lx = c.x - tx0; lx = lx - (lx / uT2) * uT2;
+      int ly = c.y - row * uT2;
+      vec4 g = f8(texelFetch(uG, ivec2(lx / 2, ly / 2), 0));
+      vec4 gs = floor((g * uGrainA + 255.0) / 256.0);
+      L.rgb = floor((gs.rgb * L.a + L.rgb * (255.0 - gs.a) + 255.0) / 256.0);   // source-atop: div255 = (v + 255) >> 8
+    }
+    vec4 B = vec4(0.0);
+    if (uHasQ == 1) {
+      vec2 u = (vec2(c) + 0.5) / 4.0 - 0.5;
+      vec2 f0 = floor(u);
+      vec2 fr = floor((u - f0) * 16.0);
+      ivec2 i0 = ivec2(f0);
+      vec4 a = qAt(i0), b = qAt(i0 + ivec2(1, 0)), cc = qAt(i0 + ivec2(0, 1)), dd = qAt(i0 + ivec2(1, 1));
+      vec4 sm = (a * (16.0 - fr.x) + b * fr.x) * (16.0 - fr.y) + (cc * (16.0 - fr.x) + dd * fr.x) * fr.y;
+      B = floor((sm + 128.0) / 256.0);                 // 쌍선형(1/16 가중치) 반올림
+      B = floor((B * uBloomA + 255.0) / 256.0);         // 불투명도: Skia 8비트 경로 (v + 255) >> 8 (R42 에서 픽셀로 맞춤)
+    }
+    C = min(L + floor(B * (256.0 - L.a) / 256.0), 255.0);
+  }
+  vec4 r;
+  if (uAlpha >= 255.0) r = C + floor(d * (256.0 - C.a) / 256.0);
+  else { float ap = floor(C.a * (uAlpha + 1.0) / 255.0); r = floor((C * (uAlpha + 1.0) + d * (256.0 - ap)) / 256.0); }
+  o = min(r, 255.0) / 255.0;
+}`;
+
+// R42 빛 번짐 1/4 사본: 입자감 얹은 L 을 2D 캔버스 'low' 축소와 같게(출력 픽셀마다 원본 (4x+1..4x+2)² 넷의 반올림 평균).
+const FS_SMALL = `#version 300 es
+precision highp float;
+uniform sampler2D uL; uniform sampler2D uG;
+uniform ivec2 uLSize; uniform int uHasG; uniform float uGrainA; uniform int uT2;
+out vec4 o;
+vec4 f8(vec4 v) { return floor(v * 255.0 + 0.5); }
+vec4 Lg(ivec2 c) {
+  c = clamp(c, ivec2(0), uLSize - 1);
+  vec4 L = f8(texelFetch(uL, c, 0));
+  if (uHasG == 1 && L.a > 0.0) {
+    int half_ = uT2 / 2;
+    int row = c.y / uT2;
+    int tx0 = -(row - (row / 2) * 2) * half_;
+    int lx = c.x - tx0; lx = lx - (lx / uT2) * uT2;
+    int ly = c.y - row * uT2;
+    vec4 g = f8(texelFetch(uG, ivec2(lx / 2, ly / 2), 0));
+    vec4 gs = floor((g * uGrainA + 255.0) / 256.0);
+    L.rgb = floor((gs.rgb * L.a + L.rgb * (255.0 - gs.a) + 255.0) / 256.0);
+  }
+  return L;
+}
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  ivec2 b = q * 4 + 1;
+  vec4 s = (Lg(b) + Lg(b + ivec2(1, 0)) + Lg(b + ivec2(0, 1)) + Lg(b + ivec2(1, 1))) * 64.0;
+  o = floor(s / 256.0) / 255.0;   // 2D 캔버스 축소: 네 값 합 / 4 를 버림(R42 에서 픽셀로 맞춤)
+}`;
+
 const BLEND_ID = { multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'hard-light': 8, difference: 10, exclusion: 11 };
 export function gpuBlendSupported(mode) { return !mode || mode === 'normal' || mode in BLEND_ID; }
 
@@ -142,10 +219,13 @@ export function gpuAdjustOk(layer, totalAlpha, hasFx, hasMask) {
 }
 
 export function createGpuFrame(gl, texPool, canvas) {
-  let _ups = 0, _adj = 0, _blends = 0, _presents = 0;
+  let _ups = 0, _adj = 0, _blends = 0, _presents = 0, _posts = 0;
   const progCopy = createProgram(gl, VS_FULL, FS_COPY);
   const progBlend = createProgram(gl, VS_FULL, FS_BLEND);
   const progOver = createProgram(gl, VS_FULL, FS_OVER);
+  const progPost = createProgram(gl, VS_FULL, FS_POST);
+  const progSmall = createProgram(gl, VS_FULL, FS_SMALL);
+  const _named = new Map();   // R42 효과 재료 텍스처(이름별, 크기가 같으면 다시 씀)
   const progAdj = createProgram(gl, VS_FULL, FS_ADJUST);
   const loc = (p, n) => gl.getUniformLocation(p, n);
   const vao = gl.createVertexArray(), vbuf = gl.createBuffer();
@@ -156,7 +236,7 @@ export function createGpuFrame(gl, texPool, canvas) {
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
 
-  let W = 0, H = 0, A = null, Bt = null, stage = null, fbA = null, fbB = null;
+  let W = 0, H = 0, A = null, Bt = null, stage = null, stage2 = null, fbA = null, fbB = null;
   let lutTex = null;
   const lutData = new Uint8Array(256 * 3 * 4);
   let _lutSig = null;
@@ -166,17 +246,17 @@ export function createGpuFrame(gl, texPool, canvas) {
     if (w === W && h === H && A) return;
     _free();
     W = w; H = h;
-    A = texPool.borrow(W, H); Bt = texPool.borrow(W, H); stage = texPool.borrow(W, H);
-    for (const t of [A, Bt, stage]) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
+    A = texPool.borrow(W, H); Bt = texPool.borrow(W, H); stage = texPool.borrow(W, H); stage2 = texPool.borrow(W, H);
+    for (const t of [A, Bt, stage, stage2]) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
     fbA = _fb(A); fbB = _fb(Bt);
   }
   function _free() {
     if (fbA) gl.deleteFramebuffer(fbA); if (fbB) gl.deleteFramebuffer(fbB);
-    for (const t of [A, Bt, stage]) if (t) {   // 풀로 돌려줄 때 보간을 원래대로(이미지 소재가 다시 빌려 씀)
+    for (const t of [A, Bt, stage, stage2]) if (t) {   // 풀로 돌려줄 때 보간을 원래대로(이미지 소재가 다시 빌려 씀)
       gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       texPool.release(t);
     }
-    A = Bt = stage = fbA = fbB = null; W = H = 0;
+    A = Bt = stage = stage2 = fbA = fbB = null; W = H = 0;
   }
   let curIsA = true;
   let stale = 'full';   // 다른 판(other)이 지금 판과 다른 자리: 'full' | [x0,y0,x1,y1] | null
@@ -225,6 +305,8 @@ export function createGpuFrame(gl, texPool, canvas) {
 
   // CPU 판 올려 겹치기. mode: 'normal' | 섞기 모드
   function compositeCanvas(src, mode) {
+    // R42: 올릴 판을 두 장 번갈아 쓴다 — 바로 앞에 GPU 가 읽고 있는 텍스처에 덮어쓰면 기다림이 생긴다(노트북 측정 12.8 → 8.9 ms)
+    [stage, stage2] = [stage2, stage];
     _upload(stage, src); _ups++;
     const normal = !mode || mode === 'normal';
     const prog = normal ? progOver : progBlend;
@@ -308,12 +390,114 @@ export function createGpuFrame(gl, texPool, canvas) {
 
   function dispose() {
     _free();
+    for (const e of _pairs.values()) for (const t of e.ts) { _resetFilter(t); texPool.release(t); }
+    _pairs.clear(); _named.clear();
     if (lutTex) gl.deleteTexture(lutTex);
-    try { gl.deleteBuffer(vbuf); gl.deleteVertexArray(vao); gl.deleteProgram(progCopy); gl.deleteProgram(progBlend); gl.deleteProgram(progOver); gl.deleteProgram(progAdj); } catch {}
+    try { gl.deleteBuffer(vbuf); gl.deleteVertexArray(vao); gl.deleteProgram(progCopy); gl.deleteProgram(progBlend); gl.deleteProgram(progOver); gl.deleteProgram(progPost); gl.deleteProgram(progSmall); gl.deleteProgram(progAdj); } catch {}
   }
+  // R42: 효과 재료 올리기(이름별 텍스처). 크기가 바뀔 때만 풀에서 다시 빌린다.
+  //   같은 이름에 두 장을 두고 올릴 때마다 번갈아 쓴다(_named 에는 지금 쓸 한 장).
+  const _pairs = new Map();   // name → { ts: [t0, t1], i }
+  function _namedTex(name, w, h) {
+    let e = _pairs.get(name);
+    if (e && (e.ts[0].w !== w || e.ts[0].h !== h)) { for (const t of e.ts) { _resetFilter(t); texPool.release(t); } _pairs.delete(name); e = null; }
+    if (!e) {
+      const ts = [texPool.borrow(w, h), texPool.borrow(w, h)];
+      for (const t of ts) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
+      e = { ts, i: 0 };
+      _pairs.set(name, e);
+    }
+    e.i ^= 1;
+    const t = e.ts[e.i];
+    _named.set(name, t);
+    return t;
+  }
+  function _resetFilter(t) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); }
+  function _put(name, src, w, h) {
+    const t = _namedTex(name, w, h);
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    _ups++;
+    return t;
+  }
+  // 효과 재료 올리기: begin({ layer, cw, ch, grainTile, grainAlpha, grainT2 }) → small(qw, qh)?(빛 번짐 1/4 사본) → finish({ small, qw, qh, bloom }) → 손잡이
+  let _fx = null;
+  function effectBegin(job) {
+    _put('fxL', job.layer, job.cw, job.ch);
+    if (job.grainTile) _put('fxG', job.grainTile, job.grainTile.width, job.grainTile.height);
+    _fx = { cw: job.cw, ch: job.ch, hasG: !!job.grainTile, grainAlpha: job.grainAlpha, t2: job.grainT2 ?? 256 };
+  }
+  // 입자감을 얹은 그림을 1/4 로(2D 캔버스 'low' 축소 = 가운데 2×2 평균) 줄여 작은 사본만 되읽는다.
+  //   돌려주는 것: getImageData 만 되는 가짜 캔버스(곱하지 않은 RGBA) — blur.js blurToSmall 의 입력.
+  let _smallBuf = null;
+  function effectSmall(qw, qh) {
+    const t = _namedTex('fxS', qw, qh);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.viewport(0, 0, qw, qh);
+    gl.disable(gl.BLEND);
+    gl.useProgram(progSmall);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, _named.get('fxL').tex); gl.uniform1i(loc(progSmall, 'uL'), 1);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, (_fx.hasG ? _named.get('fxG') : _named.get('fxL')).tex); gl.uniform1i(loc(progSmall, 'uG'), 3);
+    gl.uniform2i(loc(progSmall, 'uLSize'), _fx.cw, _fx.ch);
+    gl.uniform1i(loc(progSmall, 'uHasG'), _fx.hasG ? 1 : 0);
+    gl.uniform1f(loc(progSmall, 'uGrainA'), Math.round(Math.max(0, Math.min(1, _fx.grainAlpha)) * 255));
+    gl.uniform1i(loc(progSmall, 'uT2'), _fx.t2);
+    _quad(progSmall, false);
+    const n = qw * qh * 4;
+    if (!_smallBuf || _smallBuf.length < n) _smallBuf = new Uint8Array(n);
+    const px = _smallBuf.subarray(0, n);
+    gl.readPixels(0, 0, qw, qh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    gl.activeTexture(gl.TEXTURE0);
+    // 2D 캔버스 getImageData 처럼 곱한 알파를 푼다
+    const st = new Uint8ClampedArray(n);
+    for (let i = 0; i < n; i += 4) {
+      const a = px[i + 3];
+      if (a === 255) { st[i] = px[i]; st[i + 1] = px[i + 1]; st[i + 2] = px[i + 2]; }
+      else if (a > 0) { const k = 255 / a; st[i] = px[i] * k; st[i + 1] = px[i + 1] * k; st[i + 2] = px[i + 2] * k; }
+      st[i + 3] = a;
+    }
+    const data = { data: st, width: qw, height: qh };
+    return { width: qw, height: qh, getContext: () => ({ getImageData: () => data }) };
+  }
+  function effectFinish(job) {
+    if (job.small) _put('fxQ', job.small, job.qw, job.qh);
+    return { ..._fx, qw: job.qw, qh: job.qh, hasQ: !!job.small, bloom: job.bloom };
+  }
+  // o: { pad, wx, wy, alpha } — 효과 레이어 얹기(effect.js 의 drawImage(content, pad, pad, …, wx, wy, …)와 같은 자리)
+  function effectPost(h, o) {
+    _posts++;
+    const A8 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255);
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, otherFb()); gl.viewport(0, 0, W, H);
+    gl.useProgram(progPost);
+    const bindT = (unit, name, uni) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, (_named.get(name) ?? cur()).tex); gl.uniform1i(loc(progPost, uni), unit); };
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, cur().tex); gl.uniform1i(loc(progPost, 'uBack'), 0);
+    bindT(1, 'fxL', 'uL');
+    bindT(2, h.hasQ ? 'fxQ' : 'fxL', 'uQ');
+    bindT(3, h.hasG ? 'fxG' : 'fxL', 'uG');
+    gl.uniform2i(loc(progPost, 'uOff'), o.pad - o.wx, o.pad - o.wy);
+    gl.uniform2i(loc(progPost, 'uLSize'), h.cw, h.ch);
+    gl.uniform2i(loc(progPost, 'uQSize'), Math.max(1, h.qw), Math.max(1, h.qh));
+    gl.uniform1i(loc(progPost, 'uHasQ'), h.hasQ ? 1 : 0);
+    gl.uniform1f(loc(progPost, 'uBloomA'), A8(h.bloom));
+    gl.uniform1i(loc(progPost, 'uHasG'), h.hasG ? 1 : 0);
+    gl.uniform1f(loc(progPost, 'uGrainA'), A8(h.grainAlpha));
+    gl.uniform1i(loc(progPost, 'uT2'), h.t2);
+    gl.uniform1f(loc(progPost, 'uAlpha'), A8(o.alpha));
+    _quad(progPost, false);
+    gl.activeTexture(gl.TEXTURE0);
+    curIsA = !curIsA; stale = 'full';
+  }
+
   // 시간 재기 전용: 앞선 GPU 명령이 끝날 때까지 기다린다(1픽셀 읽기). 결과 픽셀은 바뀌지 않는다.
   const _px = new Uint8Array(4);
   function sync() { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, _px); }
-  function stats() { return { uploads: _ups, adjusts: _adj, blends: _blends, presents: _presents }; }
-  return { begin, drawInto, compositeCanvas, replaceFromCanvas, adjust, present, sync, stats, dispose, size: () => [W, H] };
+  function stats() { return { uploads: _ups, adjusts: _adj, blends: _blends, presents: _presents, posts: _posts }; }
+  return { begin, drawInto, effectBegin, effectSmall, effectFinish, effectPost, compositeCanvas, replaceFromCanvas, adjust, present, sync, stats, dispose, size: () => [W, H] };
 }

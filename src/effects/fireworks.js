@@ -5,6 +5,8 @@ import { world, integrate, overLife, streak, camera, WORLD_PARAMS } from './_fx-
 
 export default {
   id: 'fireworks',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '불꽃놀이',
   category: '연출',
   description: '밤하늘에 터지는 불꽃',

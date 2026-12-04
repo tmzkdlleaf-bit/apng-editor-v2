@@ -85,6 +85,16 @@ export function renderEffectLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
     }
   }
 
+  // R42: GPU 카메라 후처리 — GPU 프레임에 바로 얹을 수 있는 효과 레이어면(화면 전체·가리기 없음·보통 섞기·정수 위치,
+  //   효과가 '카메라만으로 그림'을 선언) 카메라 후처리 재료를 GPU 로 넘기고, 아래 CPU 얹기 대신 GPU 에서 겹친다.
+  const params = evalEffectParams(layer, effect, f);
+  let gpuCam = null;
+  const camOk = rctx.gpuEffect && outputCtx === rctx.mainCtx && scope === 'full'
+    && !hasActiveMasks(layer) && !layer.mask && (!layer.blend || layer.blend === 'normal')
+    && Number.isInteger(wx) && Number.isInteger(wy)
+    && typeof effect.gpuCameraOnly === 'function' && effect.gpuCameraOnly(params)
+    && (params?.lightBg ?? 'off') === 'off';
+
   // 효과 호출(공용 fx-run): rng·임시 캔버스 빌림/반납을 한곳에서 처리.
   runEffect(effect, contentCtx, {
     f, frameCount, fps,
@@ -95,8 +105,19 @@ export function renderEffectLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
     pad: PAD_PX,           // 소스 캔버스 정렬용(물리 px, scope=full): 소스 doc(0,0)=effect 물리(pad,pad)
     pool,
     blur: rctx.blur,       // R34a: GPU 흐림 서비스(없으면 null)
-  }, evalEffectParams(layer, effect, f));
+    gpuCamera: camOk ? {
+      begin: (job) => rctx.gpuEffect.begin(job),
+      small: (qw, qh) => rctx.gpuEffect.small(qw, qh),
+      finish: (job) => { gpuCam = rctx.gpuEffect.finish(job); },
+    } : null,
+  }, params);
   for (const c of _sourceCanvases) pool.release(c);
+
+  if (gpuCam) {
+    rctx.gpuEffect.composite(gpuCam, { pad: PAD_PX, wx, wy, alpha: totalAlpha });
+    pool.release(contentCanvas);
+    return;
+  }
 
   // R28c: 펜·도형 가리기(R21)를 화면 전체 효과 레이어에도. 가리기 좌표 = 문서 좌표(레이어 위치만큼 이동).
   //   부분 흐림 '펜으로 지정', 아지랑이·모자이크 '가리기로 지정'이 이 경로를 쓴다.

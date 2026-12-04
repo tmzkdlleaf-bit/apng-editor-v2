@@ -5,6 +5,8 @@ import { world, overLife, streak, camera, WORLD_PARAMS } from './_fx-real.js';
 
 export default {
   id: 'fireflies',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '반딧불',
   category: '날씨',
   lightBg: true,

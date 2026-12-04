@@ -93,7 +93,7 @@ export async function measureScene(createRenderEngine, mk, scene, { effects, sca
   const W = Math.round(scene.doc.meta.width * scale), H = Math.round(scene.doc.meta.height * scale);
   const out = mk(W, H), ctx = out.getContext('2d');
   for (let f = 0; f < 3; f++) eng.renderFrame(ctx, scene.doc, f, { scale });
-  eng.setProfile(true);
+  // R42: 시간은 재기(profile)를 끈 채로 잰다 — 재기는 종류마다 GPU 를 기다리게 해서 GPU 쪽 시간을 부풀린다.
   const ts = [];
   for (let i = 0; i < frames; i++) {
     const f = (3 + i * 2) % scene.doc.meta.frameCount;
@@ -101,6 +101,13 @@ export async function measureScene(createRenderEngine, mk, scene, { effects, sca
     eng.renderFrame(ctx, scene.doc, f, { scale });
     ctx.getImageData(0, 0, 1, 1);   // 그리기가 실제로 끝날 때까지
     ts.push(performance.now() - t0);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  // 종류별 시간(비율 보기용): 재기를 켜고 따로 10장
+  eng.setProfile(true);
+  for (let i = 0; i < Math.min(10, frames); i++) {
+    eng.renderFrame(ctx, scene.doc, (3 + i * 2) % scene.doc.meta.frameCount, { scale });
+    ctx.getImageData(0, 0, 1, 1);
     await new Promise((r) => setTimeout(r, 0));
   }
   const prof = eng.getProfile();

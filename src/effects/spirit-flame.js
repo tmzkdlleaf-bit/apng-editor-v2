@@ -5,6 +5,8 @@ import { world, overLife, camera, cyclesInLoop, WORLD_PARAMS } from './_fx-real.
 
 export default {
   id: 'spirit-flame',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '도깨비불',
   category: '판타지',
   description: '허공을 떠도는 푸른 혼불',

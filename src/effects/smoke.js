@@ -5,6 +5,8 @@ import { erodeMask, world, emit, integrate, overLife, camera, WORLD_PARAMS } fro
 
 export default {
   id: 'smoke',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '연기',
   category: '날씨',
   description: '부드럽게 피어오르는 연기',

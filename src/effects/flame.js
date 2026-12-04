@@ -228,6 +228,8 @@ function renderField(ctx, env, p, o) {
 
 export default {
   id: 'flame',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '불꽃',
   category: '연출',
   description: '아래에서 타오르는 불길(손그림 셀 방식)',

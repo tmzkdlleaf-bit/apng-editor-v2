@@ -6,6 +6,8 @@ import { world, emit, integrate, overLife, streak, camera, spikeCount, WORLD_PAR
 
 export default {
   id: 'shockwave',
+  // R42: 실사 그림체는 모든 그리기가 camera() 안 — GPU 카메라 후처리를 쓸 수 있다
+  gpuCameraOnly: (p) => lookOf(p) === 'real',
   name: '충격파',
   category: '연출',
   description: '터지며 퍼지는 밝은 충격 고리',

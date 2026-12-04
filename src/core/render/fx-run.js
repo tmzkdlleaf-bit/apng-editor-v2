@@ -26,6 +26,8 @@ export function runEffect(def, ctx, env, params) {
     borrow: _borrow,
     release: _release,
     blur: env.blur ?? null, // R34a: GPU 흐림 서비스(없으면 null → 효과가 CPU blur.js 사용)
+    gpuCamera: env.gpuCamera ?? null, // R42: GPU 카메라 후처리(효과 레이어가 GPU 프레임에 바로 얹힐 때만)
+    rootCtx: ctx,
   };
 
   // R27 "밝은 배경용": 꺼져 있으면(기본) 예전과 똑같이 ctx 에 바로 그린다(픽셀 동일).
