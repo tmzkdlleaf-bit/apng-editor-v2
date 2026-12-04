@@ -3,7 +3,7 @@
 import { animatedProps } from './rows.js';
 import { getProp } from '../../core/anim/props.js';
 import motionRegistry from '../../motions/registry.js';
-import { audioSpanFrames } from '../../core/audio/schedule.js';
+import { audioSpanFrames, timelineMarkers } from '../../core/audio/schedule.js';
 import { getPeaks, ensureAudio, PEAKS_PER_SEC } from '../audio/audio-cache.js';
 
 export const ROW_H    = 28;  // C3: 28px
@@ -62,7 +62,7 @@ function keyShape(ctx, cx, cy, s, ease) {
   diamond(ctx, cx, cy, s);
 }
 
-export function drawHeader(ctx, { fc, curF, totalW, pxPerF }) {
+export function drawHeader(ctx, { fc, curF, totalW, pxPerF, doc = null }) {
   const frameToX = (f) => f * pxPerF + pxPerF / 2;
   const bgColor   = cssVar('--tl')    || '#1a1c1f';
   const textColor = cssVar('--dim')   || '#9a9ea6';
@@ -84,6 +84,9 @@ export function drawHeader(ctx, { fc, curF, totalW, pxPerF }) {
     ctx.fillStyle = textColor;
     ctx.fillText(String(f), x, HEAD_H - 8);
   }
+
+  // R37: 표시 — 박(짧은 눈금), 마디 머리(긴 눈금), 직접 넣은 표시(아래로 향한 삼각형)
+  if (doc) drawMarkersHeader(ctx, doc, frameToX);
 
   const px = frameToX(curF);
   ctx.fillStyle = accColor;
@@ -206,6 +209,22 @@ export function drawBody(ctx, { doc, rows, es, fc, totalW, totalH, pxPerF, boxSe
     ctx.fillRect(0, y0 + ROW_H - 1, totalW, 1);
   }
 
+  // R37: 마디 머리·직접 넣은 표시는 트랙을 가로지르는 흐린 세로줄
+  {
+    const ms = timelineMarkers(doc);
+    if (ms.length) {
+      const fxl = cssVar('--fxline') || '#7a6bd0';
+      ctx.save();
+      for (const m of ms) {
+        if (m.kind === 'beat') continue;
+        ctx.globalAlpha = m.kind === 'user' ? 0.45 : 0.25;
+        ctx.fillStyle = m.kind === 'user' ? accColor : fxl;
+        ctx.fillRect(Math.round(frameToX(m.f)), 0, 1, totalH);
+      }
+      ctx.restore();
+    }
+  }
+
   // 재생선
   const px = frameToX(es.f);
   ctx.fillStyle = accColor;
@@ -254,6 +273,28 @@ export function drawAudioBar(ctx, doc, layer, y0, fc, pxPerF, colors) {
       const ph = Math.max(1, Math.min(h, m * vol * h));
       ctx.fillRect(px, mid - ph / 2, 1, ph);
     }
+  }
+  ctx.restore();
+}
+
+// R37: 눈금자에 표시 그리기
+export function drawMarkersHeader(ctx, doc, frameToX) {
+  const ms = timelineMarkers(doc);
+  if (!ms.length) return;
+  const fxl = cssVar('--fxline') || '#7a6bd0';
+  const fxt = cssVar('--fxtext') || '#b8acff';
+  const acc = cssVar('--acc') || '#f0a35e';
+  ctx.save();
+  for (const m of ms) {
+    const x = Math.round(frameToX(m.f));
+    if (m.kind === 'beat') { ctx.fillStyle = fxl; ctx.fillRect(x, HEAD_H - 5, 1, 5); }
+    else if (m.kind === 'bar') { ctx.fillStyle = fxt; ctx.fillRect(x, HEAD_H - 10, 2, 10); }
+  }
+  for (const m of ms) {
+    if (m.kind !== 'user') continue;
+    const x = frameToX(m.f);
+    ctx.fillStyle = acc;
+    ctx.beginPath(); ctx.moveTo(x - 5, HEAD_H - 9); ctx.lineTo(x + 5, HEAD_H - 9); ctx.lineTo(x, HEAD_H - 2); ctx.closePath(); ctx.fill();
   }
   ctx.restore();
 }

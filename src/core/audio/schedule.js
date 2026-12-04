@@ -72,3 +72,40 @@ export function gainPoints(doc, layer, t0, tEnd) {
   for (let f = f0; f <= f1; f++) pts.push({ t: Math.max(t0, f / fps), v: clamp(evalProp(vol, f)) });
   return pts;
 }
+
+// ── R37: 박자·표시 ────────────────────────────────────────────────────────
+// 소리 레이어의 박자 표시 프레임들. 소리가 울리는 구간(파일 길이) 안의 박만, 장면 0..frameCount-1 안의 것만.
+//   반환 [{ f, i }] — i 는 첫 박부터 센 번호(0,1,2…). i % 4 === 0 을 마디 머리로 굵게 그린다.
+export function beatMarkers(doc, layer) {
+  const b = layer?.audio?.beat;
+  if (!b || b.on === false || !(b.bpm > 0)) return [];
+  const fps = doc.meta.fps ?? 12;
+  const fc = doc.meta.frameCount ?? 1;
+  const dur = audioDurationSec(doc, layer);
+  const startSec = (layer.audio?.start ?? 0) / fps;
+  const per = 60 / b.bpm;
+  const out = [];
+  let i = 0;
+  for (let t = b.phase; t < dur && out.length < 20000; t += per, i++) {
+    const f = Math.round((startSec + t) * fps);
+    if (f < 0) continue;
+    if (f >= fc) break;
+    out.push({ f, i });
+  }
+  return out;
+}
+
+// 타임라인에 그릴 모든 표시. kind: 'user'(직접 넣은 것) | 'bar'(마디 머리 박) | 'beat'(박)
+export function timelineMarkers(doc) {
+  const out = [];
+  const fc = doc.meta.frameCount ?? 1;
+  for (const m of (doc.markers ?? [])) if (m.f >= 0 && m.f < fc) out.push({ f: m.f, kind: 'user' });
+  for (const l of Object.values(doc.layers ?? {})) {
+    if (l?.type !== 'audio' || l.audio?.muted || l.visible === false) continue;
+    for (const b of beatMarkers(doc, l)) out.push({ f: b.f, kind: b.i % 4 === 0 ? 'bar' : 'beat', layerId: l.id });
+  }
+  return out;
+}
+
+// 스냅 후보 프레임(겹침 없이)
+export function markerFrames(doc) { return new Set(timelineMarkers(doc).map((m) => m.f)); }

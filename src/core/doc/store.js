@@ -28,6 +28,9 @@ function _notifFromPatches(patches, source) {
       n.order = true;
     } else if (root === 'camera') {
       n.meta = true;
+    } else if (root === 'markers') {
+      n.meta = true;          // R37: 장면 표시 — 문서 전체 설정처럼 알린다
+      n.keys.add('markers');
     }
   }
   return n;

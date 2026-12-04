@@ -2,6 +2,8 @@
 import { makeSectionShell } from './section-shell.js';
 import { createNumberField } from '../controls/number-field.js';
 import { audioDurationSec } from '../../core/audio/schedule.js';
+import { detectBeats } from '../../core/audio/beats.js';
+import { ensureAudio } from '../audio/audio-cache.js';
 
 // 장면 길이 상한(초) — CLAUDE.md "길이 상한 600초".
 const MAX_SCENE_SEC = 600;
@@ -85,11 +87,63 @@ export function createAudioSection(store, editorState) {
   btnRow.append(hereBtn, fitBtn);
 
   const note = document.createElement('div'); note.className = 'info-note';
-  note.textContent = '소리는 MP4 내보내기에만 들어갑니다. 타임라인에서 파형을 끌어 시작 위치를 옮길 수 있습니다.';
+  note.textContent = '소리는 MP4 내보내기에만 들어갑니다. 타임라인에서 파형을 끌어 시작 위치를 옮길 수 있습니다. 박자 표시는 소리를 따라 움직이고, 키·클립을 끌면 표시에 붙습니다(스냅 켬일 때). M 키로 표시를 직접 넣고, J·K 로 표시 사이를 오갑니다.';
   const keyNote = document.createElement('div'); keyNote.className = 'info-note'; keyNote.style.display = 'none';
   keyNote.textContent = '크기에 키가 있어 위 값은 처음 값만 바꿉니다.';
 
-  body.append(startRow, startSec, volRow, keyNote, muteRow, btnRow, note);
+  // ── R37 박자: 찾기 → BPM·첫 박 고치기, ×2·÷2, 표시 켜기/끄기, 지우기 ──
+  const beatSub = document.createElement('div'); beatSub.className = 'adj-subtitle'; beatSub.textContent = '박자';
+  const findBtn = document.createElement('button'); findBtn.className = 'sm audio-beat-find'; findBtn.textContent = '박자 찾기';
+  const beatMsg = document.createElement('div'); beatMsg.className = 'info-note audio-beat-msg';
+  const _patchBeat = (partial, preview) => { const l = first(); if (!l?.audio?.beat) return; _patchAudio({ beat: { ...l.audio.beat, ...partial } }, preview); };
+  const bpmField = createNumberField({
+    label: 'BPM', min: 20, max: 400, step: 0.1, defaultValue: 120,
+    onBegin() { if (_batch) return; _batch = true; store.begin('박자 BPM'); },
+    onChange(v) { if (_batch) _patchBeat({ bpm: Math.max(20, Math.min(400, v)) }, true); },
+    onCommit() { _batch = false; store.commit(); },
+    onCancel() { _batch = false; store.cancel(); },
+  });
+  const phaseField = createNumberField({
+    label: '첫 박', min: 0, max: 60, step: 0.01, unit: '초', defaultValue: 0,
+    onBegin() { if (_batch) return; _batch = true; store.begin('첫 박 위치'); },
+    onChange(v) { if (_batch) _patchBeat({ phase: Math.max(0, v) }, true); },
+    onCommit() { _batch = false; store.commit(); },
+    onCancel() { _batch = false; store.cancel(); },
+  });
+  const bpmRow = document.createElement('div'); bpmRow.className = 'prop-row'; bpmRow.appendChild(bpmField.el);
+  const phRow = document.createElement('div'); phRow.className = 'prop-row'; phRow.appendChild(phaseField.el);
+  const beatBtns = document.createElement('div'); beatBtns.className = 'audio-btns';
+  const halfBtn = document.createElement('button'); halfBtn.className = 'sm audio-beat-half'; halfBtn.textContent = '÷2 (느리게)';
+  const dblBtn = document.createElement('button'); dblBtn.className = 'sm audio-beat-double'; dblBtn.textContent = '×2 (빠르게)';
+  const clearBtn = document.createElement('button'); clearBtn.className = 'sm audio-beat-clear'; clearBtn.textContent = '박자 지우기';
+  beatBtns.append(halfBtn, dblBtn, clearBtn);
+  const showRow = document.createElement('label'); showRow.className = 'prop-row blur-row';
+  const showCb = document.createElement('input'); showCb.type = 'checkbox'; showCb.className = 'audio-beat-show';
+  const showText = document.createElement('span'); showText.textContent = '타임라인에 박자 표시';
+  showRow.append(showCb, showText);
+  const beatBox = document.createElement('div'); beatBox.append(bpmRow, phRow, beatBtns, showRow);
+
+  halfBtn.addEventListener('click', () => { const b = first()?.audio?.beat; if (b) _patchBeat({ bpm: Math.max(20, b.bpm / 2) }); });
+  dblBtn.addEventListener('click', () => { const b = first()?.audio?.beat; if (b) _patchBeat({ bpm: Math.min(400, b.bpm * 2) }); });
+  clearBtn.addEventListener('click', () => _patchAudio({ beat: null }));
+  showCb.addEventListener('change', () => _patchBeat({ on: showCb.checked }));
+  findBtn.addEventListener('click', async () => {
+    const l = first(); if (!l) return;
+    findBtn.disabled = true; beatMsg.textContent = '박자 찾는 중…';
+    try {
+      const buf = await ensureAudio(l.assetId);
+      if (!buf) { beatMsg.textContent = '소리를 읽지 못했습니다.'; return; }
+      await new Promise((r) => setTimeout(r, 0));   // 안내 글이 먼저 보이게
+      const ch = []; for (let c = 0; c < buf.numberOfChannels; c++) ch.push(buf.getChannelData(c));
+      const r = detectBeats(ch, buf.sampleRate);
+      if (!r) { beatMsg.textContent = '박자를 찾지 못해(2초보다 짧거나 조용함) 120 BPM 으로 깔았습니다. 아래에서 BPM·첫 박을 직접 고치세요.'; _patchAudio({ beat: { bpm: 120, phase: 0, on: true } }); return; }
+      _patchAudio({ beat: { bpm: r.bpm, phase: r.phase, on: true } });
+      beatMsg.textContent = `약 ${r.bpm.toFixed(1)} BPM · 확실도 ${Math.round(r.confidence * 100)}%. 2배·절반으로 잘못 잡힐 수 있으니 ÷2·×2 로 고치세요.`;
+    } finally { findBtn.disabled = false; }
+  });
+
+  const findRow = document.createElement('div'); findRow.className = 'audio-btns'; findRow.appendChild(findBtn);
+  body.append(startRow, startSec, volRow, keyNote, muteRow, btnRow, beatSub, findRow, beatMsg, beatBox, note);
 
   function _refresh() {
     if (_batch) return;
@@ -114,10 +168,15 @@ export function createAudioSection(store, editorState) {
     muteCb.checked = !!l.audio?.muted;
     const end = st / fps + dur;
     fitBtn.style.display = (dur > 0 && Math.abs(end - sceneSec) > 1 / fps) ? '' : 'none';
+    const beat = l.audio?.beat;
+    beatBox.style.display = beat ? '' : 'none';
+    findBtn.textContent = beat ? '박자 다시 찾기' : '박자 찾기';
+    if (beat) { bpmField.setValue(beat.bpm); phaseField.setValue(beat.phase); showCb.checked = beat.on !== false; }
+    else if (!findBtn.disabled) beatMsg.textContent = '';
   }
 
   const unsubStore = store.subscribe({ layers: true, meta: true }, _refresh);
-  const unsubES = editorState.subscribe((p) => { if ('selection' in p) _refresh(); });
+  const unsubES = editorState.subscribe((p) => { if ('selection' in p) { beatMsg.textContent = ''; _refresh(); } });
   _refresh();
   return { el: section, destroy() { unsubStore(); unsubES(); } };
 }

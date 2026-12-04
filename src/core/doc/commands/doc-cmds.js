@@ -3,6 +3,20 @@
 import { _pa, _get } from '../patch.js';
 
 export const docCommands = {
+  // R37: 장면 표시 하나 넣기/빼기(그 프레임에 있으면 빼고, 없으면 넣는다).
+  toggleMarker(doc, cmd, patches) {
+    const f = Math.max(0, Math.round(cmd.f));
+    const cur = Array.isArray(doc.markers) ? doc.markers : [];
+    const has = cur.some((m) => m.f === f);
+    const next = has ? cur.filter((m) => m.f !== f) : [...cur, { f }].sort((a, b) => a.f - b.f);
+    _pa(doc, patches, ['markers'], next);
+  },
+  // R37: 장면 표시 전부 바꾸기(지우기 등)
+  setMarkers(doc, cmd, patches) {
+    const next = [...new Set((cmd.markers ?? []).map((m) => Math.max(0, Math.round(m.f ?? m))))].sort((a, b) => a - b).map((f) => ({ f }));
+    _pa(doc, patches, ['markers'], next);
+  },
+
   setMeta(doc, cmd, patches) {
     for (const [k, v] of Object.entries(cmd.patch)) {
       _pa(doc, patches, ['meta', k], v);

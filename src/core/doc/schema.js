@@ -29,7 +29,8 @@ const _LAYER_EXTRAS = {
   instance: () => ({ masterId: null, overrides: {}, time: null }),
   // R36: 소리. 그림은 그리지 않는다. start = 소리가 시작되는 문서 프레임(음수면 파일 중간부터),
   //   volume = Prop(0..2, 1 = 원래 크기), muted = 끔. 레이어 숨김(visible=false)도 소리를 끈다.
-  audio:    () => ({ assetId: null, audio: { start: 0, volume: createProp(1), muted: false } }),
+  //   R37: beat = 박자(파일 기준) { bpm, phase(첫 박, 파일 안 초), on } 또는 null. 소리를 옮기면 박자 표시도 같이 움직인다.
+  audio:    () => ({ assetId: null, audio: { start: 0, volume: createProp(1), muted: false, beat: null } }),
 };
 
 function _commonFields(type) {
@@ -142,7 +143,7 @@ export function createDoc({
 } = {}) {
   return {
     format:  'apng-editor',
-    version: 10,
+    version: 11,
     meta: {
       width, height, fps, frameCount,
       background: { type: 'transparent' },
@@ -158,5 +159,6 @@ export function createDoc({
     order:  [],
     layers: {},
     assets: {},
+    markers: [],   // R37: 사용자 표시(장면 기준) [{ f }]
   };
 }

@@ -10,6 +10,7 @@ import {
 import { createTrackMenus } from './track-menus.js';
 import { hitTest, handleRectForRow, KF_HIT } from './track-hit.js';
 import { onAudioReady } from '../audio/audio-cache.js';
+import { markerFrames } from '../../core/audio/schedule.js';
 
 const PX_PER_F_DEFAULT = 20; // 기본 프레임당 픽셀
 const DRAG_THRESH = 4; // 드래그 판정 임계 (px)
@@ -341,10 +342,10 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
     if ((_drag?.origSel ?? es.kfSelection).some(r => hasTimedAncestor(doc0, r.id))) return delta;
     const thr = Math.max(1, Math.round(6 / _pxPerF));
     const target = anchorF + delta;
-    // 스냅 후보: 재생선 + 선택 안 된 모든 키
+    // 스냅 후보: 재생선 + 선택 안 된 모든 키 + 표시(박·마디·직접 넣은 것, R37)
     const selSet = _selSet(es);
     const doc = store.get();
-    const cands = new Set([es.f]);
+    const cands = new Set([es.f, ...markerFrames(doc)]);
     for (const id of doc.order) {
       const layer = doc.layers[id];
       if (!layer) continue;
@@ -448,7 +449,7 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
     if (!es.tlSnap) return f;
     const thr = Math.max(1, Math.round(6 / _pxPerF));
     const doc = store.get();
-    const cands = new Set([es.f]);
+    const cands = new Set([es.f, ...markerFrames(doc)]);   // R37: 표시에도 붙음
     const layer = doc.layers[_drag.id];
     for (const p of animatedProps(layer ?? {})) {
       for (const kf of (getProp(layer, p.path)?.keys ?? [])) cands.add(kf.f);
@@ -551,7 +552,7 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
     hCtx.scale(dpr, dpr);
     bCtx.scale(dpr, dpr);
 
-    drawHeader(hCtx, { fc, curF: es.f, totalW: Math.max(wrapW, totalW), pxPerF: _pxPerF });
+    drawHeader(hCtx, { fc, curF: es.f, totalW: Math.max(wrapW, totalW), pxPerF: _pxPerF, doc });
     drawBody(bCtx, {
       doc, rows, es, fc, totalW, totalH: bodyH, pxPerF: _pxPerF,
       boxSel: _boxSel, keyX: _keyX, handleRectForRow: _handleRectForRow,

@@ -4,7 +4,7 @@ import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 
-export const CURRENT_VERSION = 10;
+export const CURRENT_VERSION = 11;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -116,6 +116,10 @@ const MIGRATIONS = {
   // v9 → v10 (R36): 소리 레이어(type 'audio') 추가. 예전 문서에는 소리 레이어가 없고, 소리 레이어는
   //   그림을 그리지 않으므로 렌더 결과는 그대로다(픽셀 동일). 올림만.
   9: (doc) => ({ ...doc, version: 10 }),
+
+  // v10 → v11 (R37): 장면 표시(doc.markers)·소리 박자(layer.audio.beat) 추가. 둘 다 그림에 닿지 않는다(픽셀 동일).
+  //   예전 문서에 빈 markers 를 채운다. beat 는 없으면 normalize 가 null 로 채운다.
+  10: (doc) => ({ ...doc, version: 11, markers: Array.isArray(doc.markers) ? doc.markers : [] }),
 };
 
 export function migrate(doc) {
@@ -187,7 +191,10 @@ export function normalizeDoc(doc) {
     if (layer.type === 'audio') {
       const a = (layer.audio && typeof layer.audio === 'object') ? layer.audio : {};
       const st = Number(a.start);
-      layers[id].audio = { ...a, start: Number.isFinite(st) ? Math.round(st) : 0, volume: _prop(a.volume, 1), muted: !!a.muted };
+      const b = a.beat;
+      const beat = (b && Number(b.bpm) >= 20 && Number(b.bpm) <= 400 && Number.isFinite(Number(b.phase)))
+        ? { bpm: Number(b.bpm), phase: Number(b.phase), on: b.on !== false } : null;
+      layers[id].audio = { ...a, start: Number.isFinite(st) ? Math.round(st) : 0, volume: _prop(a.volume, 1), muted: !!a.muted, beat };
     }
   }
 
@@ -208,7 +215,11 @@ export function normalizeDoc(doc) {
   }
 
   // 세트(바리에이션, R13-1)는 선택 필드 — 있으면 보존하되 없는 레이어·잘못된 슬롯은 정리.
-  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, order, layers, assets: doc.assets ?? {} };
+  // R37: 장면 표시 — 정수 프레임, 겹침 없이, 차례대로.
+  const mset = new Set();
+  for (const m of (Array.isArray(doc.markers) ? doc.markers : [])) { const f = Number(m?.f); if (Number.isFinite(f) && f >= 0) mset.add(Math.round(f)); }
+  const markers = [...mset].sort((x, y) => x - y).map((f) => ({ f }));
+  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, order, layers, assets: doc.assets ?? {}, markers };
   const variants = normalizeVariants(doc.variants, layers);
   if (variants) out.variants = variants; else delete out.variants;
   return out;

@@ -1,5 +1,6 @@
 // 키보드 단축키 — 입력 포커스 중 무시
 
+import { markerFrames } from '../core/audio/schedule.js';
 import { buildPropCmd, getStartValue } from './canvas/edit-prop.js';
 import { groupSelection, ungroupSelection } from './group-ops.js';
 import { openLoopCheck } from './loop-check.js';
@@ -178,6 +179,18 @@ export function initKeys(store, editorState, getDragging = () => false, actions 
     // ── 앞뒤 프레임 겹쳐 보기 토글 (R12-2) ──────────────────────────────
     if (!ctrl && e.key.toLowerCase() === 'o') {
       editorState.set({ onion: !es.onion });
+      return;
+    }
+
+    // ── R37: 표시 — M 넣기/빼기, J·K 이전·다음 표시(직접 넣은 것·박)로 ───────
+    if (!ctrl && !e.altKey && e.key.toLowerCase() === 'm') {
+      store.apply({ type: 'toggleMarker', f });
+      return;
+    }
+    if (!ctrl && !e.altKey && (e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'k')) {
+      const fs = [...markerFrames(doc)].sort((a, b) => a - b);
+      const next = e.key.toLowerCase() === 'k' ? fs.find((x) => x > f) : [...fs].reverse().find((x) => x < f);
+      if (next != null) editorState.set({ f: next });
       return;
     }
 

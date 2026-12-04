@@ -154,7 +154,7 @@ for (const theme of ['dark', 'light']) {
 
     // 16 R36 소리 레이어 — 타임라인 파형 + 속성 탭 "소리" 섹션 (찍은 뒤 되돌림)
     const wav = await page.evaluateHandle(() => {
-      const sr = 48000, n = sr * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+      const sr = 48000, n = sr * 4, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
       const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
       w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
       v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
@@ -164,12 +164,17 @@ for (const theme of ['dark', 'light']) {
       for (let i = 0; i < n; i++) { const t = i / sr; const env = Math.exp(-((t % 0.25) * 18)); v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 220 * t) * 20000 * env), true); }
       return new File([buf], '배경음악.wav', { type: 'audio/wav' });
     });
+    const depth0 = await page.evaluate(() => window.__store.undoDepth());
     const audioId = await page.evaluate((f) => window.__addAudioFile?.(f), wav);
     if (audioId) {
       await page.locator('.panel-tab[data-tab-id="props"]').click({ timeout: 3000 }).catch(() => {});
+      // R37: 박자 찾기 + 장면 표시 하나(프레임 6)
+      await page.locator('.audio-beat-find').click({ timeout: 3000 }).catch(() => {});
+      await page.waitForFunction((id) => !!window.__store.get().layers[id]?.audio?.beat, audioId, { timeout: 5000 }).catch(() => {});
+      await page.evaluate(() => window.__store.apply({ type: 'toggleMarker', f: 6 }));
       await page.waitForTimeout(500);
       await shot('16-audio');
-      await page.evaluate(() => { window.__store.undo(); window.__editorState.set({ selection: [] }); });
+      await page.evaluate((d0) => { while (window.__store.undoDepth() > d0) window.__store.undo(); window.__editorState.set({ selection: [] }); }, depth0);
       await page.waitForTimeout(150);
     }
 

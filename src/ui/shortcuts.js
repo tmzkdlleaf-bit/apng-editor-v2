@@ -32,6 +32,9 @@ export const SHORTCUTS = [
   { cat: '재생', keys: ['Space'], label: '재생 / 멈춤' },
   { cat: '재생', keys: [','], label: '이전 프레임' },
   { cat: '재생', keys: ['.'], label: '다음 프레임' },
+  { cat: '재생', keys: ['J'], label: '이전 표시(박)로' },
+  { cat: '재생', keys: ['K'], label: '다음 표시(박)로' },
+  { cat: '재생', keys: ['M'], label: '재생선에 표시 넣기 / 빼기' },
 
   { cat: '도구상자', keys: ['Ctrl', 'Shift', 'L'], label: '루프 이음새 검사' },
 ];
