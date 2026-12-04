@@ -3,6 +3,8 @@
 import { animatedProps } from './rows.js';
 import { getProp } from '../../core/anim/props.js';
 import motionRegistry from '../../motions/registry.js';
+import { audioSpanFrames } from '../../core/audio/schedule.js';
+import { getPeaks, ensureAudio, PEAKS_PER_SEC } from '../audio/audio-cache.js';
 
 export const ROW_H    = 28;  // C3: 28px
 export const HEAD_H   = 24;
@@ -166,6 +168,9 @@ export function drawBody(ctx, { doc, rows, es, fc, totalW, totalH, pxPerF, boxSe
       }
     }
 
+    // R36: 소리 레이어 — 소리가 울리는 구간 막대 + 파형. 끌어서 시작 위치를 옮긴다(track-canvas).
+    if (row.kind === 'layer' && layer.type === 'audio') drawAudioBar(ctx, doc, layer, y0, fc, pxPerF, { clipBg, accColor, dimColor });
+
     // 키프레임 — 속성 행은 이징 종류로 모양을 구분(R19-3), 레이어 병합 행은 마름모.
     if (row.kind === 'prop') {
       // 다시 매기기 줄은 바깥 f 로 바로 그리고 흐리게(끌 수 없음). 그 밖은 바깥 위치로 변환.
@@ -223,4 +228,32 @@ export function drawBody(ctx, { doc, rows, es, fc, totalW, totalH, pxPerF, boxSe
     ctx.fillRect(bx, by, bw, bh);
     ctx.globalAlpha = 1;
   }
+}
+
+// R36: 소리 막대 + 파형(봉우리). 장면 범위(0..fc) 밖은 잘라 그린다. 끈 소리는 흐리게.
+export function drawAudioBar(ctx, doc, layer, y0, fc, pxPerF, colors) {
+  const { startF, endF } = audioSpanFrames(doc, layer);
+  const fps = doc.meta.fps ?? 12;
+  const x0 = Math.max(0, startF) * pxPerF, x1 = Math.min(fc, endF) * pxPerF;
+  if (x1 <= x0) return;
+  const top = y0 + 3, h = ROW_H - 6, mid = top + h / 2;
+  const muted = !!layer.audio?.muted || layer.visible === false;
+  ctx.save();
+  ctx.globalAlpha = muted ? 0.35 : 1;
+  ctx.fillStyle = colors.clipBg;
+  ctx.fillRect(x0 + 1, top, x1 - x0 - 2, h);
+  const peaks = getPeaks(layer.assetId);
+  if (!peaks) ensureAudio(layer.assetId);
+  else {
+    const vol = Math.max(0.15, Math.min(2, layer.audio?.volume?.value ?? 1));
+    ctx.fillStyle = colors.accColor;
+    for (let px = Math.floor(x0) + 1; px < x1 - 1; px++) {
+      const tA = (px / pxPerF - startF) / fps, tB = ((px + 1) / pxPerF - startF) / fps;
+      const a = Math.max(0, Math.floor(tA * PEAKS_PER_SEC)), b = Math.min(peaks.length, Math.max(a + 1, Math.ceil(tB * PEAKS_PER_SEC)));
+      let m = 0; for (let i = a; i < b; i++) if (peaks[i] > m) m = peaks[i];
+      const ph = Math.max(1, Math.min(h, m * vol * h));
+      ctx.fillRect(px, mid - ph / 2, 1, ph);
+    }
+  }
+  ctx.restore();
 }

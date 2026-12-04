@@ -14,7 +14,7 @@ const INDENT = 12; // G1: 단계당 들여쓰기 px
 // 레이어 종류 아이콘(글자 대신). icons.js 의 type-* 세트.
 const _TYPE_ICON = {
   shape: 'type-shape', image: 'type-image', text: 'type-text', effect: 'type-effect',
-  group: 'type-group', anim: 'type-anim', adjust: 'type-adjust', instance: 'type-instance',
+  group: 'type-group', anim: 'type-anim', adjust: 'type-adjust', instance: 'type-instance', audio: 'type-audio',
 };
 
 export function initLayerList(containerEl, store, editorState, deps = {}) {

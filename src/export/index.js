@@ -294,7 +294,7 @@ export async function exportSet(doc, opts = {}) {
     if (opts.loops != null) baseOpts.loops = opts.loops;
 
     let res;
-    if (format === 'mp4')          res = await exportVideo(tempDoc, { ...baseOpts, quality: opts.videoQuality ?? 'normal', fillColor: opts.fillColor ?? '#000000' });
+    if (format === 'mp4')          res = await exportVideo(tempDoc, { ...baseOpts, quality: opts.videoQuality ?? 'normal', fillColor: opts.fillColor ?? '#000000', audio: opts.audio ?? null });
     else if (format === 'png-seq') res = await exportPngSequence(tempDoc, baseOpts);
     else if (format === 'sprite')  res = await exportSpriteSheet(tempDoc, baseOpts);
     else if (target != null) {

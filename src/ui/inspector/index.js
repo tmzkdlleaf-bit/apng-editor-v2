@@ -9,6 +9,7 @@ import { createShapeSection }      from './shape-section.js';
 import { createTintSection, createMatteSection, createOutlineSection, createExitSection } from './fx-sections.js';
 import { createMasksSection } from './masks-section.js';
 import { createAnimSection } from './info-sections.js';
+import { createAudioSection } from './audio-section.js';
 import { createGroupSection } from './group-section.js';
 import { createCameraSection } from './camera-section.js';
 import { createInstanceSection } from './instance-section.js';
@@ -17,7 +18,7 @@ import { makePlaceholderSection }  from './section-shell.js';
 
 const _TYPE_KO = {
   shape: '도형', image: '이미지', text: '텍스트', effect: '이펙트',
-  group: '그룹', anim: '애니메이션', adjust: '보정', instance: '인스턴스',
+  group: '그룹', anim: '애니메이션', adjust: '보정', instance: '인스턴스', audio: '소리',
 };
 
 export function initInspector(containerEl, store, editorState, getStageDeps = null) {
@@ -60,12 +61,13 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
   const exit       = createExitSection(store, editorState);          // 흩어지며 퇴장(F1)
   const camera     = createCameraSection(store, editorState);        // 카메라 자리(F1-9)
   const align      = createAlignSection(store, editorState);         // 정렬
+  const audio      = createAudioSection(store, editorState);         // 소리(R36)
 
-  const sections = [layout, motion, appearance, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera, align];
+  const sections = [layout, motion, appearance, shape, text, anim, audio, group, instance, adjust, tint, matte, masks, outline, exit, camera, align];
   // 스스로 display 를 관리하는 섹션 — 인스펙터의 블랭킷 토글이 전혀 건드리지 않는다
   // (레이어 타입/카메라 키 유무에 따라 각자 숨김/표시).
   // 효과(effect)·효과 쌓기(fxStack)는 R23b 에서 "효과 컨트롤" 탭으로 옮겼다.
-  const selfManaged = new Set([shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera]);
+  const selfManaged = new Set([audio, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera]);
   for (const s of sections) scrollEl.appendChild(s.el);
   scrollEl.appendChild(emptyEl);
 
@@ -73,12 +75,14 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
     const ids = editorState.get().selection;
     const doc = store.get();
     const show = ids.length > 0;
+    // R36: 소리 레이어만 골랐으면 배치·움직임·모습·정렬(그림용 칸)은 숨긴다.
+    const onlyAudio = show && ids.every((id) => doc.layers[id]?.type === 'audio');
 
     // self-managed 섹션은 각자 숨김/표시를 결정하므로 건드리지 않는다.
     // (레이어 타입에 맞는 섹션만 자기 _refresh 로 보이고, 카메라는 키 유무로.)
     for (const s of sections) {
       if (selfManaged.has(s)) continue;
-      s.el.style.display = show ? '' : 'none';
+      s.el.style.display = (show && !onlyAudio) ? '' : 'none';
     }
 
     // "레이어를 선택하세요" 안내: 선택이 없고 카메라 섹션도 안 보일 때만.

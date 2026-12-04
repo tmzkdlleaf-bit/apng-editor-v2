@@ -8,6 +8,8 @@ import { getPresets, getPreset, isDefaultPreset, saveUserPreset } from '../../ex
 import { exportAnimation, getExportWarnings, exportPngSequence, exportSpriteSheet } from '../../export/index.js';
 import { fitToTarget, exportMany } from '../../export/fit.js';
 import { exportVideo, isVideoExportSupported, estimateVideoBytes, VIDEO_QUALITY } from '../../export/video.js';
+import { hasAudio } from '../../core/audio/schedule.js';
+import { ensureDocAudio, getAudioBuffer } from '../audio/audio-cache.js';
 import { variantAssetIds } from '../../core/doc/variants.js';
 import { showToast } from '../shell/status.js';
 import { saveFile } from '../../platform/index.js';
@@ -251,7 +253,7 @@ export function initExport(store, editorState, projectApi = null) {
           ${[['quality', '화질 우선'], ['keepSize', '크기 유지'], ['keepColor', '색 유지']].map(([v, l]) => `<button type="button" class="ex-mode-btn${settings.fitMode === v ? ' is-on' : ''}" data-mode="${v}">${l}</button>`).join('')}
         </div>
       </div>
-      ${video ? `<div class="ex-row"><span class="ex-note">${videoOk === false ? VIDEO_UNSUPPORTED : '소리 없는 MP4(H.264)입니다. 한 번 재생 길이로 만들고, 반복은 재생기가 합니다.'}</span></div>` : ''}
+      ${video ? `<div class="ex-row"><span class="ex-note">${videoOk === false ? VIDEO_UNSUPPORTED : (hasAudio(store.get()) ? 'MP4(H.264)에 소리 레이어를 섞어 넣습니다. 한 번 재생 길이로 만들고, 반복은 재생기가 합니다.' : '소리 없는 MP4(H.264)입니다. 한 번 재생 길이로 만들고, 반복은 재생기가 합니다.')}</span></div>` : ''}
       ${zip ? `<div class="ex-row"><span class="ex-note">${settings.format === 'png-seq' ? '프레임마다 PNG 한 장 + timing.json 을 zip 으로 저장합니다.' : '모든 프레임을 한 장 PNG 격자로 + sheet.json 을 zip 으로 저장합니다.'}</span></div>` : ''}
     `;
     // 컨트롤 이벤트
@@ -394,6 +396,8 @@ export function initExport(store, editorState, projectApi = null) {
     // 영상은 한 번 재생으로 만든다 — 반복 이음새·원샷 경고는 해당 없다(R35).
     const ws = isVideoFormat(settings.format) ? [] : getExportWarnings(doc, { loops, motions: motionRegistry, effects: effectsRegistry });
     const lines = [];
+    // R36: 소리는 MP4 에만 들어간다.
+    if (!isVideoFormat(settings.format) && hasAudio(doc)) lines.push('소리 레이어가 있지만 이 형식에는 소리가 들어가지 않습니다. 소리까지 담으려면 MP4 를 고르세요.');
     if (doc.meta.playback === 'pingpong') lines.push('핑퐁: 앞뒤로 재생됩니다(0→N→0).');
     for (const w of ws) {
       if (w.type === 'oneshot') { lines.push(w.message); continue; }
@@ -486,7 +490,7 @@ export function initExport(store, editorState, projectApi = null) {
     };
     if (settings.format === 'apng' || isZipFormat(settings.format)) o.colors = settings.colors;
     if (settings.format === 'webp') { o.lossless = settings.lossless ? 1 : 0; o.quality = settings.quality; }
-    if (isVideoFormat(settings.format)) { o.quality = settings.videoQuality ?? 'normal'; o.fillColor = settings.fillColor ?? '#000000'; }
+    if (isVideoFormat(settings.format)) { o.quality = settings.videoQuality ?? 'normal'; o.fillColor = settings.fillColor ?? '#000000'; o.audio = { getBuffer: getAudioBuffer }; }
     return o;
   }
 
@@ -637,11 +641,13 @@ export function initExport(store, editorState, projectApi = null) {
         // R35: 영상 — 한 프레임씩 그려 바로 압축(메모리에 쌓지 않음).
         if (videoOk === false) throw Object.assign(new Error(VIDEO_UNSUPPORTED), { code: 'video-unsupported' });
         setStep('영상 만드는 중…');
+        if (hasAudio(doc)) { setStep('소리 준비 중…'); await ensureDocAudio(doc); }   // R36: 소리 파일 해독
         const t0 = performance.now();
         const res = await exportVideo(doc, buildOpts({
           signal: abortCtrl.signal,
           onProgress: (p) => {
             if (p.phase === 'finish') { setStep('마무리 중…'); setBar(1, 1); return; }
+            if (p.phase === 'audio') { setStep('소리 섞는 중…'); return; }
             const sec = (performance.now() - t0) / 1000;
             const left = p.done > 0 ? Math.round(sec / p.done * (p.total - p.done)) : 0;
             setStep(`그리며 압축 중 ${p.done}/${p.total} · 남은 시간 약 ${left}초`); setBar(p.done, p.total);
@@ -653,7 +659,8 @@ export function initExport(store, editorState, projectApi = null) {
         sizeEl.textContent = fmtBytes(res.bytes);
         download(res.blob, res.settings.filename);
         window.__lastExport = { filename: res.settings.filename, mime: res.settings.mime, bytes: res.bytes };
-        setStep(`저장 완료: ${fmtBytes(res.bytes)} (${((performance.now() - t0) / 1000).toFixed(1)}초)`);
+        setStep(`저장 완료: ${fmtBytes(res.bytes)} (${((performance.now() - t0) / 1000).toFixed(1)}초)${res.settings.audioCodec ? ' · 소리 포함' : ''}`);
+        if (res.settings.audioSkipped === 'encoder') showToast('이 브라우저는 소리 압축을 지원하지 않아 소리 없이 저장했습니다.');
       } else if (isZipFormat(settings.format)) {
         // PNG 묶음 / 스프라이트 시트 → zip 하나(R13-2).
         setStep('만드는 중…');

@@ -123,6 +123,8 @@ export function getLayerBounds(layer, assets) {
     }
   } else if (type === 'group') {
     return null; // hitTest에서 자식 재귀 처리
+  } else if (type === 'audio') {
+    return null; // R36: 소리는 화면에 없다 — 캔버스에서 잡히지 않음
   } else {
     w = 100; h = 100;
   }

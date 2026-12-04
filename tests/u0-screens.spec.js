@@ -152,6 +152,27 @@ for (const theme of ['dark', 'light']) {
     }
     await page.keyboard.press('Escape');
 
+    // 16 R36 소리 레이어 — 타임라인 파형 + 속성 탭 "소리" 섹션 (찍은 뒤 되돌림)
+    const wav = await page.evaluateHandle(() => {
+      const sr = 48000, n = sr * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+      const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      w(36, 'data'); v.setUint32(40, n * 2, true);
+      // 박자처럼 0.25초마다 커졌다 작아지는 소리
+      for (let i = 0; i < n; i++) { const t = i / sr; const env = Math.exp(-((t % 0.25) * 18)); v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 220 * t) * 20000 * env), true); }
+      return new File([buf], '배경음악.wav', { type: 'audio/wav' });
+    });
+    const audioId = await page.evaluate((f) => window.__addAudioFile?.(f), wav);
+    if (audioId) {
+      await page.locator('.panel-tab[data-tab-id="props"]').click({ timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await shot('16-audio');
+      await page.evaluate(() => { window.__store.undo(); window.__editorState.set({ selection: [] }); });
+      await page.waitForTimeout(150);
+    }
+
     // 12 단축키 안내 — 메뉴 막대 "도움말 › 단축키 안내"(R23c)
     const helpTop = page.locator('.menu-top', { hasText: '도움말' });
     if (await helpTop.count()) {

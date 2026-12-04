@@ -570,3 +570,6 @@
   background: var(--bg2);
   color: var(--text);
 }
+
+/* R36 소리 섹션 버튼 줄 */
+.audio-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }

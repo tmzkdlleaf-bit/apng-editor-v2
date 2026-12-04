@@ -55,7 +55,7 @@ export function createThumbnailer(assets, size = 20, onUpdate = null) {
   //   반환 { canvas|null, pending, assetId }.
   function _render(doc, layer) {
     // 전체 화면 레이어(이펙트·조정)는 썸네일을 그리지 않고 호출 측이 종류 아이콘을 쓴다.
-    if (layer.type === 'effect' || layer.type === 'adjust') return { canvas: null, pending: false, assetId: null };
+    if (layer.type === 'effect' || layer.type === 'adjust' || layer.type === 'audio') return { canvas: null, pending: false, assetId: null };
 
     const assetId = (layer.type === 'image' || layer.type === 'anim') ? (layer.assetId ?? null) : null;
     // 에셋이 필요한데 아직 준비 안 됨 → 임시(pending). getBitmap/getAnimFrames 는 로드를 시작시킨다.

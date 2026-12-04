@@ -9,6 +9,7 @@ import {
 } from './track-draw.js';
 import { createTrackMenus } from './track-menus.js';
 import { hitTest, handleRectForRow, KF_HIT } from './track-hit.js';
+import { onAudioReady } from '../audio/audio-cache.js';
 
 const PX_PER_F_DEFAULT = 20; // 기본 프레임당 픽셀
 const DRAG_THRESH = 4; // 드래그 판정 임계 (px)
@@ -151,6 +152,15 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
       return;
     }
 
+    if (hit.kind === 'audio-body') {
+      // R36: 소리 막대 — 누르면 그 레이어 선택, 끌면 시작 위치 이동(되돌리기 1건)
+      if (!es.selection.includes(hit.id) || es.selection.length !== 1) editorState.set({ selection: [hit.id] });
+      _pending = { type: 'audio-move', startX: x, id: hit.id, origStart: hit.origStart };
+      bodyCanvas.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
+
     if (hit.kind === 'keyframe') {
       // 선택 갱신
       const selSet = _selSet(es);
@@ -192,7 +202,10 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
           (_pending.type !== 'empty' || Math.abs(y - _pending.startY) < DRAG_THRESH)) {
         return;
       }
-      if (_pending.type === 'kf-move') {
+      if (_pending.type === 'audio-move') {
+        store.begin('소리 옮기기');
+        _drag = { type: 'audio-move', label: '소리 옮기기', id: _pending.id, origStart: _pending.origStart, startX: _pending.startX, lastDelta: 0 };
+      } else if (_pending.type === 'kf-move') {
         store.begin('키 이동');
         _drag = { type: 'kf-move', label: '키 이동', startX: _pending.startX, anchorF: _pending.anchorF, lastDelta: 0,
           origSel: editorState.get().kfSelection.map(r => ({ ...r })) };  // 드래그 시작 때 원래 선택 고정
@@ -222,6 +235,14 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
       let k = (x - _frameToX(_drag.minF)) / (span * _pxPerF);
       k = Math.max(0.05, k);
       _previewStretch(k);
+    } else if (_drag.type === 'audio-move') {
+      const delta = Math.round((x - _drag.startX) / _pxPerF);
+      if (delta === _drag.lastDelta) return;
+      _drag.lastDelta = delta;
+      const l = store.get().layers[_drag.id];
+      if (!l) return;
+      store.cancel(); store.begin('소리 옮기기');
+      store.preview({ type: 'setLayer', id: _drag.id, patch: { audio: { ...(store.get().layers[_drag.id].audio ?? {}), start: _drag.origStart + delta } } });
     } else if (_drag.type === 'clip-start') {
       const d = Math.round((x - _drag.startX) / _pxPerF);
       let newStart  = Math.max(0, _drag.origStart + d);
@@ -538,13 +559,14 @@ export function initTrackCanvas(tracksEl, layersEl, store, editorState, playback
   }
 
   const unsubStore = store.subscribe({ any: true }, requestDraw);
+  const unsubAudio = onAudioReady(() => requestDraw());   // R36: 파형이 늦게 준비되면 다시 그림
   const unsubES    = editorState.subscribe(requestDraw);
   const ro = new ResizeObserver(() => requestDraw());
   ro.observe(tracksEl);
   requestDraw();
 
   function destroy() {
-    unsubStore(); unsubES(); ro.disconnect();
+    unsubStore(); unsubES(); unsubAudio(); ro.disconnect();
     _closeEaseMenu();
   }
 

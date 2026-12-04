@@ -2,9 +2,13 @@
 const MAX_CATCH_FRAMES = 4;   // 한 번에 최대 따라잡기 프레임 수
 const STALE_THRESHOLD  = 500; // 탭 복귀 감지 임계값 (ms)
 
-export function createPlayback(store, editorState) {
+// opts.clock(): 소리 시계(ms) 또는 null(R36). 소리가 나는 동안은 이 시계로 시간을 재
+//   그림이 소리와 어긋나지 않게 한다. null 이면 기존처럼 rAF 시각을 쓴다.
+export function createPlayback(store, editorState, opts = {}) {
+  const _clock = typeof opts.clock === 'function' ? opts.clock : null;
   let _rafId  = null;
   let _lastTs = 0;
+  let _lastClock = null;
   let _acc    = 0;    // 누적 경과 시간 (ms)
 
   function _advance(ts) {
@@ -19,8 +23,15 @@ export function createPlayback(store, editorState) {
       return;
     }
 
-    const delta = ts - _lastTs;
+    let delta = ts - _lastTs;
     _lastTs = ts;
+    // R36: 소리 시계가 있으면 그 경과를 쓴다(그림이 소리를 따라감). 시계가 막 생겼으면 한 번 건너뛴다.
+    const c = _clock ? _clock() : null;
+    if (c != null) {
+      if (_lastClock == null) { _lastClock = c; return; }
+      delta = c - _lastClock;
+    }
+    _lastClock = c;
 
     // 탭을 떠났다 돌아온 경우(delta 크면) 누적 초기화 — 따라잡지 않음
     if (delta > STALE_THRESHOLD) {
@@ -74,11 +85,13 @@ export function createPlayback(store, editorState) {
     editorState.set(patch);
     _acc = 0;
     _lastTs = 0;
+    _lastClock = null;
   }
 
   function play() {
     if (_rafId !== null) return;
     _lastTs = 0;
+    _lastClock = null;
     _acc    = 0;
     _rafId  = requestAnimationFrame(_advance);
     editorState.set({ playing: true });

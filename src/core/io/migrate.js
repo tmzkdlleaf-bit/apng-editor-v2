@@ -4,7 +4,7 @@ import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 
-export const CURRENT_VERSION = 9;
+export const CURRENT_VERSION = 10;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -112,6 +112,10 @@ const MIGRATIONS = {
     }
     return { ...doc, version: 9, layers };
   },
+
+  // v9 → v10 (R36): 소리 레이어(type 'audio') 추가. 예전 문서에는 소리 레이어가 없고, 소리 레이어는
+  //   그림을 그리지 않으므로 렌더 결과는 그대로다(픽셀 동일). 올림만.
+  9: (doc) => ({ ...doc, version: 10 }),
 };
 
 export function migrate(doc) {
@@ -137,7 +141,7 @@ export function migrate(doc) {
 // ── 문서 정리(normalize) ─────────────────────────────────────────────────
 // 깨진(또는 다른 도구가 만든) 문서가 그릴 때 터지지 않게 빈 자리를 기본값으로 채운다(R7-6).
 // 유효한 문서에는 영향이 없다(같은 값을 그대로 되돌려 준다).
-const _VALID_TYPES = new Set(['image', 'anim', 'text', 'shape', 'effect', 'adjust', 'group', 'instance']);
+const _VALID_TYPES = new Set(['image', 'anim', 'text', 'shape', 'effect', 'adjust', 'group', 'instance', 'audio']);
 const _TR_DEFAULTS = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, alpha: 1 };
 
 function _num(v, def, lo, hi) {
@@ -179,6 +183,12 @@ export function normalizeDoc(doc) {
     const transform = {};
     for (const k of Object.keys(_TR_DEFAULTS)) transform[k] = _prop(tr[k], _TR_DEFAULTS[k]);
     layers[id] = { ...layer, transform };
+    // R36: 소리 레이어 설정 빈자리 채우기(깨진 파일이 재생·내보내기에서 터지지 않게).
+    if (layer.type === 'audio') {
+      const a = (layer.audio && typeof layer.audio === 'object') ? layer.audio : {};
+      const st = Number(a.start);
+      layers[id].audio = { ...a, start: Number.isFinite(st) ? Math.round(st) : 0, volume: _prop(a.volume, 1), muted: !!a.muted };
+    }
   }
 
   // 없는 레이어 id 는 order/childOrder 에서 뺀다. 사라진 부모를 가리키면 최상위로.

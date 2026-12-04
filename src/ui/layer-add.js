@@ -10,6 +10,7 @@ import { openEffectsPanel } from './shell/panel-actions.js';
 import { importPsdFile } from './psd-import.js';
 import { openMyParts } from './library-parts.js';
 import { getEffect } from '../effects/registry.js';
+import { decodeAudioBytes, putDecodedAudio } from './audio/audio-cache.js';
 
 // AddMenu 설계: 이미지 / 움직이는 이미지 / 글자 / 도형(격자) / 이펙트 / 그룹 / 조정 / PSD
 // 이번에 안 되는 항목은 disabled + "준비 중"
@@ -17,6 +18,7 @@ const _MENU = [
   { kind: 'image',    label: '이미지',                type: 'image' },
   { kind: 'anim',     label: '움직이는 이미지 (GIF·APNG·WebP)', type: 'anim' },
   { kind: 'text',     label: '글자',                  type: 'text'  },
+  { kind: 'audio',    label: '소리 (MP3·WAV·M4A·OGG)', type: 'audio' },
   { group: '도형', grid: 'shapes' },
   { group: '실사 소재(시뮬레이션)' },
   { kind: 'footage', label: '불길', footage: 'fire' },
@@ -117,6 +119,18 @@ export function createLayerAddMenu(store, editorState, containerEl) {
     animInput.value = '';
   });
 
+  // R36: 소리 파일 입력
+  const audioInput = document.createElement('input');
+  audioInput.type = 'file';
+  audioInput.accept = 'audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac';
+  audioInput.style.display = 'none';
+  audioInput.addEventListener('change', () => {
+    const file = audioInput.files[0];
+    if (!file) return;
+    addAudioFile(file).catch(() => showToast('소리 파일을 불러오지 못했습니다.'));
+    audioInput.value = '';
+  });
+
   // PSD 파일 입력
   const psdInput = document.createElement('input');
   psdInput.type = 'file';
@@ -135,6 +149,7 @@ export function createLayerAddMenu(store, editorState, containerEl) {
   document.body.appendChild(fileInput);
   document.body.appendChild(animInput);
   document.body.appendChild(psdInput);
+  document.body.appendChild(audioInput);
 
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -169,6 +184,10 @@ export function createLayerAddMenu(store, editorState, containerEl) {
     }
     if (item.kind === 'psd') {
       psdInput.click();
+      return;
+    }
+    if (item.kind === 'audio') {
+      audioInput.click();
       return;
     }
     if (item.kind === 'footage') {
@@ -396,13 +415,35 @@ export function createLayerAddMenu(store, editorState, containerEl) {
     });
   }
 
+  // R36: 소리 레이어 추가 — 바이트는 에셋 저장소로, 길이·채널은 에셋 메타로. 문서 맨 처음(0프레임)부터 울린다.
+  //   소리로 해독되지 않으면 레이어를 만들지 않는다.
+  async function addAudioFile(file) {
+    const name = String(file.name ?? '소리').replace(/\.[^.]+$/, '');
+    const buf = await decodeAudioBytes(await file.arrayBuffer());
+    if (!buf) { showToast('소리로 읽을 수 없는 파일입니다.'); return null; }
+    const { id: assetId, meta } = await putAsset(file, name);
+    putDecodedAudio(assetId, buf);
+    const audioMeta = { ...meta, type: file.type || meta.type || 'audio/mpeg', audio: true,
+      durationMs: Math.round(buf.duration * 1000), channels: buf.numberOfChannels, sampleRate: buf.sampleRate };
+    const doc = store.get();
+    const layer = createLayer('audio', { name, assetId });
+    const cmds = [];
+    if (!doc.assets?.[assetId]) cmds.push({ type: 'addAsset', id: assetId, asset: audioMeta });
+    cmds.push({ type: 'addLayer', layer, index: doc.order.length });
+    store.apply(cmds.length === 1 ? cmds[0] : { type: 'batch', cmds });
+    editorState.set({ selection: [layer.id] });
+    const docSec = (doc.meta.frameCount ?? 1) / (doc.meta.fps ?? 12);
+    if (buf.duration > docSec + 0.05) showToast('소리가 장면보다 깁니다. 속성 탭에서 장면 길이를 소리에 맞출 수 있습니다.');
+    return layer.id;
+  }
+
   // D1: 캔버스로 끌어다 놓기 — PNG·JPG·WebP·GIF(움직이는 이미지 자동 판별)
   function setupDropTarget(stageEl) {
     if (!stageEl) return;
 
     stageEl.addEventListener('dragover', (e) => {
       const hasImage = [...(e.dataTransfer?.items ?? [])].some(
-        (it) => it.kind === 'file' && it.type.startsWith('image/')
+        (it) => it.kind === 'file' && (it.type.startsWith('image/') || it.type.startsWith('audio/'))
       );
       if (hasImage) e.preventDefault();
     });
@@ -414,6 +455,10 @@ export function createLayerAddMenu(store, editorState, containerEl) {
       );
       // _addAnimFile 이 여러 프레임이면 anim, 아니면 정지 이미지로 분기한다.
       for (const file of files) _addAnimFile(file).catch(() => {});
+      // R36: 소리 파일은 소리 레이어로
+      for (const file of [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('audio/'))) {
+        addAudioFile(file).catch(() => showToast('소리 파일을 불러오지 못했습니다.'));
+      }
     });
   }
 
@@ -422,7 +467,9 @@ export function createLayerAddMenu(store, editorState, containerEl) {
     fileInput.remove();
     animInput.remove();
     psdInput.remove();
+    audioInput.remove();
   }
 
-  return { btn, menu, destroy, setupDropTarget };
+  if (typeof window !== 'undefined') window.__addAudioFile = addAudioFile;   // 테스트용
+  return { btn, menu, destroy, setupDropTarget, addAudioFile };
 }

@@ -3,6 +3,7 @@
 import { animatedProps } from './rows.js';
 import { getProp } from '../../core/anim/props.js';
 import { ROW_H, HANDLE_W, mergedKeyFrames } from './track-draw.js';
+import { audioSpanFrames } from '../../core/audio/schedule.js';
 
 export const KF_HIT   = 7;   // 키프레임 히트 반경 (px)
 export const CLIP_HIT = 6;   // 클립 끝단 히트 폭 (px)
@@ -38,6 +39,12 @@ export function hitTest(x, y, doc, es, rows, g) {
           if (Math.abs(x - x1) <= CLIP_HIT) return { kind: 'clip-end',   id: row.id, clipId: clip.id, origStart: clip.start, origLength: clip.length };
           if (x > x0 && x < x1) return { kind: 'clip-body', id: row.id, clipId: clip.id };
         }
+      }
+      // R36: 소리 막대 몸통 → 끌어서 시작 위치 옮기기
+      if (layer.type === 'audio') {
+        const { startF, endF } = audioSpanFrames(doc, layer);
+        const x0 = Math.max(0, startF) * g.pxPerF, x1 = Math.min(fc, endF) * g.pxPerF;
+        if (x >= x0 && x <= x1 && y >= y0 + 3 && y <= y0 + ROW_H - 3) return { kind: 'audio-body', id: row.id, origStart: Math.round(layer.audio?.start ?? 0) };
       }
       for (const f of mergedKeyFrames(layer)) {
         if (f < 0 || f >= fc) continue;

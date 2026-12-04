@@ -1,4 +1,4 @@
-// 영상 내보내기(R35) — MP4(H.264). 소리는 아직 없다(오디오 묶음에서 같은 Muxer 에 소리 트랙을 더한다).
+// 영상 내보내기(R35) — MP4(H.264). R36: 소리 레이어가 있으면 섞어서 AAC(없으면 Opus) 소리 트랙을 함께 넣는다.
 //
 // 굽기(bakeFrames)처럼 모든 프레임을 메모리에 쌓지 않는다. 한 프레임 그리기 → 압축기에 넣기 → 다음 프레임.
 // 그래서 1080p·60초(1800장)도 메모리는 "압축된 결과(수십 MB)"만 남는다.
@@ -9,11 +9,14 @@
 //   quality   'high' | 'normal' | 'low'  (기본 'normal')
 //   fillColor 투명한 곳을 채울 색(기본 '#000000'). 영상은 투명을 담을 수 없다. 문서 배경이 단색이면 그 색이 그대로 나온다.
 //   engine?, createCanvas, assets, effects, motions, onProgress({phase,done,total}), signal
+//   audio?    { getBuffer(assetId) → AudioBuffer|null } — 소리 해독은 부르는 쪽이 한다(R36). 없으면 소리 없는 영상.
 //
 // 렌더는 미리보기·다른 내보내기와 같은 renderFrame 이다. 압축(H.264)은 손실 압축이라 픽셀이 원본과 조금 다르다.
 import { createRenderEngine } from '../core/render/frame.js';
 import { frameOrder } from '../core/export/bake.js';
 import { Muxer, ArrayBufferTarget } from '../../vendor/mp4-muxer/mp4-muxer.js';
+import { hasAudio } from '../core/audio/schedule.js';
+import { mixDocAudio, pickAudioConfig, encodeAudioBuffer } from './audio-mix.js';
 
 // 화질 → 픽셀당·프레임당 비트(bpp). 1080p·30fps 기준 보통 ≈ 7.5Mbps. 바꿀 수 있는 기본값.
 export const VIDEO_QUALITY = {
@@ -91,6 +94,7 @@ async function _exportVideo(doc, opts = {}) {
     fillColor = '#000000',
     engine, createCanvas,
     onProgress = () => {}, signal = null,
+    audio = null,
   } = opts;
   if (typeof createCanvas !== 'function') throw new Error('createCanvas 함수가 필요합니다.');
 
@@ -108,10 +112,26 @@ async function _exportVideo(doc, opts = {}) {
   const total = order.length;
   const ts = (k) => Math.round((k * 1_000_000) / fps);   // 마이크로초
 
+  // R36: 소리 — 영상 길이만큼 섞는다. 핑퐁이어도 소리는 앞으로만 흐른다(거꾸로 재생하지 않음).
+  //   소리 압축을 못 하는 환경이면 소리 없이 만들고 settings.audioSkipped 로 알린다.
+  let mixed = null, audioCfg = null, audioSkipped = null;
+  if (audio?.getBuffer && hasAudio(doc)) {
+    onProgress({ phase: 'audio', done: 0, total: 1 });
+    audioCfg = await pickAudioConfig();
+    if (!audioCfg) audioSkipped = 'encoder';
+    else {
+      const t0 = (range?.start ?? 0) / fps;
+      mixed = await mixDocAudio(doc, audio.getBuffer, { t0, durationSec: total / fps });
+      if (!mixed) audioSkipped = 'empty';
+    }
+  }
+  if (signal?.aborted) throw new DOMException('취소됨', 'AbortError');
+
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
     video: { codec: 'avc', width, height, frameRate: fps },
+    ...(mixed ? { audio: { codec: audioCfg.muxCodec, numberOfChannels: mixed.numberOfChannels, sampleRate: mixed.sampleRate } } : {}),
     fastStart: 'in-memory',            // 재생 정보(moov)를 앞에 둔다 — 내려받는 중에도 재생 가능
     firstTimestampBehavior: 'offset',
   });
@@ -136,6 +156,10 @@ async function _exportVideo(doc, opts = {}) {
   let lastYield = performance.now();
 
   try {
+    if (mixed) {
+      await encodeAudioBuffer(mixed, audioCfg, muxer, { signal });
+      onProgress({ phase: 'audio', done: 1, total: 1 });
+    }
     for (let k = 0; k < total; k++) {
       if (signal?.aborted) throw new DOMException('취소됨', 'AbortError');
       if (encErr) throw encErr;
@@ -175,6 +199,8 @@ async function _exportVideo(doc, opts = {}) {
       scale, playback, range, quality, fillColor,
       filename: `${name}_mp4.mp4`, mime: 'video/mp4',
       codec: config.codec, bitrate, fps,
+      audioCodec: mixed ? audioCfg.config.codec : null,   // R36: 'mp4a.40.2'(AAC) | 'opus' | null(소리 없음)
+      audioSkipped,                                        // 'encoder'(소리 압축 미지원) | 'empty' | null
     },
   };
 }

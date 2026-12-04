@@ -10,6 +10,7 @@ import { getAsset, putAsset } from '../../core/io/assets.js';
 import { decodeAnim } from '../../core/io/anim-decode.js';
 import { kindForLayer, applyVariant, safeVariantName } from '../../core/doc/variants.js';
 import { exportSet } from '../../export/index.js';
+import { ensureDocAudio, getAudioBuffer } from '../audio/audio-cache.js';
 import { createDropdown } from '../controls/dropdown.js';
 import { showToast } from '../shell/status.js';
 import { saveFile } from '../../platform/index.js';
@@ -166,6 +167,7 @@ export function initSetTab({ container, store, editorState, getContext }) {
     }
     const assets = { getBitmap: (id) => bmps[id] ?? null, getAnimFrames: (id) => anims[id] ?? null };
 
+    if (format === 'mp4') await ensureDocAudio(doc);   // R36: 세트 영상에도 소리
     _busy = true; _abort = new AbortController();
     cancelBtn.style.display = '';
     statusEl.textContent = '세트 만드는 중…';
@@ -173,6 +175,7 @@ export function initSetTab({ container, store, editorState, getContext }) {
       const res = await exportSet(doc, {
         rows: v.rows, preset, format, scale, name,
         colors, lossless, quality, allowFrameReduction, mode, loops, videoQuality, fillColor,
+        audio: format === 'mp4' ? { getBuffer: getAudioBuffer } : null,
         createCanvas: _createCanvas, assets, effects: effectsRegistry, motions: motionRegistry,
         signal: _abort.signal,
         onProgress: (p) => { if (p.phase === 'done' || p.phase === 'start') statusEl.textContent = `${p.index + 1}/${p.total} ${p.name} ${p.phase === 'done' ? '완료' : '만드는 중'}`; },

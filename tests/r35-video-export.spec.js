@@ -49,7 +49,7 @@ test.describe('R35 영상 내보내기', () => {
     expect(r.frames).toBe(20);
     expect(r.durationMs).toBe(2000);
     expect(r.codec).toMatch(/^avc1\./);
-    expect(r.phases).toEqual(['video', 'finish']);
+    expect(r.phases).toEqual(['video', 'finish']);   // 소리 없으면 audio 단계 없음
     expect(r.bytes).toBeGreaterThan(500);
     expect(r.est).toBeGreaterThan(0);
     if (r.canPlay) {

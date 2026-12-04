@@ -2,6 +2,7 @@ import { toggle as toggleTheme } from './theme.js';
 import { initStage }      from '../canvas/stage.js';
 import { initKeys }       from '../keys.js';
 import { createPlayback } from '../playback.js';
+import { createAudioPreview } from '../audio/audio-preview.js';
 import { initTimeline }   from '../timeline/index.js';
 import { initInspector }  from '../inspector/index.js';
 import { initExport }     from '../export/index.js';
@@ -232,8 +233,9 @@ export function init(store, editorState, projectApi = null) {
   const canvasRegion = app.querySelector('[data-region="canvas"]');
   const stage = initStage(canvasRegion, store, editorState);
 
-  // 재생 컨트롤러
-  const playback = createPlayback(store, editorState);
+  // 재생 컨트롤러 — R36: 소리 미리 듣기가 소리 시계를 주면 그 시계로 프레임을 넘긴다.
+  const audioPreview = createAudioPreview(store, editorState);
+  const playback = createPlayback(store, editorState, { clock: audioPreview.clock });
 
   // 타임라인
   const timelineEl = app.querySelector('[data-region="timeline"]');
