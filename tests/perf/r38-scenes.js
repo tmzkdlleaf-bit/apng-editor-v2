@@ -88,8 +88,8 @@ export function makeScenes(mk, { createDoc, createLayer, effects }) {
 }
 
 // 한 장면을 재기: 앞 3프레임은 데우기(캐시 채움), 그다음 frames 장의 평균. 종류별 시간도 함께.
-export async function measureScene(createRenderEngine, mk, scene, { effects, scale = 1, frames = 30, readFrequently } = {}) {
-  const eng = createRenderEngine({ createCanvas: mk, effects, assets: scene.assets, readFrequently });
+export async function measureScene(createRenderEngine, mk, scene, { effects, scale = 1, frames = 30, readFrequently, renderer } = {}) {
+  const eng = createRenderEngine({ createCanvas: mk, effects, assets: scene.assets, readFrequently, renderer });
   const W = Math.round(scene.doc.meta.width * scale), H = Math.round(scene.doc.meta.height * scale);
   const out = mk(W, H), ctx = out.getContext('2d');
   for (let f = 0; f < 3; f++) eng.renderFrame(ctx, scene.doc, f, { scale });
@@ -109,5 +109,6 @@ export async function measureScene(createRenderEngine, mk, scene, { effects, sca
   const avg = ts.reduce((a, b) => a + b, 0) / ts.length;
   const rows = Object.entries(prof.byKey).map(([k, v]) => ({ key: k, msPerFrame: v.ms / prof.frames })).sort((a, b) => b.msPerFrame - a.msPerFrame);
   const layersMs = rows.reduce((a, r) => a + r.msPerFrame, 0);
-  return { name: scene.name, scale, avgMs: avg, medMs: ts[Math.floor(ts.length / 2)], fps: 1000 / avg, rows, otherMs: prof.totalMs / prof.frames - layersMs };
+  const renderer_ = eng.stats?.().renderer;
+  return { name: scene.name, scale, renderer: renderer_, avgMs: avg, medMs: ts[Math.floor(ts.length / 2)], fps: 1000 / avg, rows, otherMs: prof.totalMs / prof.frames - layersMs };
 }

@@ -5,6 +5,7 @@ import { renderExit } from '../exit.js';
 import { hasChannels, drawWithChannels } from '../channels.js';
 import { hasActiveFx, drawLeafWithFx } from '../fx-stack.js';
 import { hasActiveMasks } from '../shape-mask.js';
+import { matrixFor } from '../gpu/eligible.js';
 
 function _drawOutline(ctx, sil, steps, ow) {
   for (let i = 0; i < steps; i++) {
@@ -94,6 +95,15 @@ export function renderImageLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
   const hasBlur    = blur > 0;
 
   if (!hasOutline && !hasBlur && !layer.mask) {
+    // R40: GPU 합성 — 엔진이 모으는 중이고(메인 캔버스) 보통 섞기·색 채널/밝기 없음이면 GPU 로 보낸다. 아니면 모은 것을 먼저 얹고 CPU.
+    if (rctx.gpuSink && outputCtx === rctx.mainCtx) {
+      if ((!layer.blend || layer.blend === 'normal') && !hasChannels(worldTr) && !worldTr.brightness) {
+        rctx.gpuSink({ source: contentCanvas, key: cacheKey, w: bW, h: bH, alpha: totalAlpha,
+          m: matrixFor(rctx.baseMatrix, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) }, bW * ax, bH * ay) });
+        return;
+      }
+      rctx.gpuFlush();
+    }
     outputCtx.save();
     applyTransform(outputCtx, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) });
     outputCtx.globalAlpha = totalAlpha;

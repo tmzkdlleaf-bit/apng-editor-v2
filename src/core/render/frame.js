@@ -12,6 +12,8 @@ import { createGLContext }   from './gpu/context.js';
 import { createTexturePool } from './gpu/textures.js';
 import { createUploader }    from './gpu/upload.js';
 import { createGpuBlur }     from './gpu/blur.js';
+import { createGpuCompositor } from './gpu/composite.js';
+import { gpuCandidate, matrixFor } from './gpu/eligible.js';
 
 import { renderImageLayer }    from './layers/image.js';
 import { renderAnimLayer }     from './layers/anim.js';
@@ -62,7 +64,9 @@ export function createRenderEngine(opts = {}) {
       const texPool  = createTexturePool(glctx.gl);
       const uploader = createUploader(glctx.gl);
       const blur     = createGpuBlur(glctx.gl, texPool, uploader);
-      return { glctx, texPool, uploader, blur };
+      // R40: 이미지 합성용 GPU(따로 된 컨텍스트 — 미리 곱한 알파로 겹쳐 2D 캔버스에 바로 얹는다). 못 만들면 null(합성은 CPU).
+      const comp     = createGpuCompositor(mk);
+      return { glctx, texPool, uploader, blur, comp };
     } catch (err) {
       if (typeof console !== 'undefined') console.warn('GPU 렌더 준비 실패 — CPU 로 동작합니다.', err);
       return null;
@@ -232,13 +236,51 @@ export function createRenderEngine(opts = {}) {
       });
     };
 
+    // R40: GPU 합성 — 이어진 단순 이미지 레이어를 모아 GPU 로 한 번에 그린다. GPU 가 꺼져 있으면 아래는 예전과 같다.
+    const comp = _activeComp();
+    if (comp) {
+      const run = [];
+      rctx.mainCtx = ctx;
+      rctx.baseMatrix = ctx.getTransform();
+      rctx.gpuSink = (item) => { run.push(item); };
+      rctx.gpuFlush = () => {
+        if (!run.length) return;
+        const t0 = _profile ? performance.now() : 0;
+        comp.begin(width, height);
+        for (const it of run) comp.draw(it);
+        const glc = comp.end();
+        run.length = 0;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(glc, 0, 0, width, height, 0, 0, width, height);
+        ctx.restore();
+        if (_profile) {
+          try { ctx.getImageData(0, 0, 1, 1); } catch {}
+          const e = _profile.byKey['GPU 합성'] ?? (_profile.byKey['GPU 합성'] = { ms: 0, count: 0 });
+          e.ms += performance.now() - t0; e.count++;
+        }
+      };
+    }
+
     for (const layerId of doc.order) {
       const layer = doc.layers[layerId];
       if (!layer || layer.visible === false) continue;
+      // R40: GPU 로 갈 수 있는 레이어가 아니면, 모아 둔 GPU 그림을 먼저 얹고 CPU 로 그린다(순서 유지).
+      if (comp && !gpuCandidate(layer, f, effects)) rctx.gpuFlush();
       // 레이어 하나가 터져도 프레임 전체가 멈추지 않게 그 레이어만 건너뛴다(R7-6). 경고는 한 번만.
       try { _renderLayer(ctx, layer, _IDENTITY_TR, rctx); }
       catch (err) { _warnLayerError(layer?.id, err); }
     }
+    if (comp) rctx.gpuFlush();
+  }
+
+  // R40: 지금 쓸 GPU 합성기. 잃었으면 CPU 로 영구 전환.
+  function _activeComp() {
+    if (!_gpu?.comp) return null;
+    if (_gpu.comp.isLost()) { _gpu.comp.dispose(); _gpu.comp = null; return null; }
+    return _gpu.comp;
   }
 
   let _warnedLayerError = false;
@@ -426,6 +468,7 @@ export function createRenderEngine(opts = {}) {
       readFrequently: _readFrequently,                  // R34c-0: 작업 캔버스 willReadFrequently(기본 켜짐)
       gpuUploads:   _gpu ? _gpu.uploader.uploads   : 0, // GPU↔CPU 왕복 횟수(성능 보고용)
       gpuDownloads: _gpu ? _gpu.uploader.downloads : 0,
+      gpuComposite: _gpu?.comp ? _gpu.comp.stats() : null,   // R40: GPU 합성 횟수·올린 텍스처
     };
   }
 
@@ -437,6 +480,7 @@ export function createRenderEngine(opts = {}) {
   function dispose() {
     pool.clear();
     cache.invalidate();
+    if (_gpu?.comp) { _gpu.comp.dispose(); _gpu.comp = null; }
   }
 
   return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, setProfile, getProfile, pool, cache };

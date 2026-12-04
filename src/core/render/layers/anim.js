@@ -5,6 +5,7 @@ import { blendToComposite } from '../blend.js';
 import { frameIndexAtTime } from '../../io/anim-decode.js';
 import { hasActiveFx, drawLeafWithFx } from '../fx-stack.js';
 import { hasActiveMasks } from '../shape-mask.js';
+import { matrixFor } from '../gpu/eligible.js';
 
 // 시간 기준 소스 프레임 선택 — 프레임 번호가 아니라 "누적 지연(ms)"으로 고른다.
 // 지연이 제각각인 GIF 도 문서 시각 t 에서 원본과 같은 프레임을 보인다.
@@ -90,6 +91,15 @@ export function renderAnimLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
   const blur = layer.adjust?.blur ?? 0;
 
   if (!blur && !layer.mask) {
+    // R40: GPU 합성(image.js 와 같은 조건)
+    if (rctx.gpuSink && outputCtx === rctx.mainCtx) {
+      if ((!layer.blend || layer.blend === 'normal') && !hasChannels(worldTr)) {
+        rctx.gpuSink({ source: contentCanvas, key: cacheKey, w: bW, h: bH, alpha: totalAlpha,
+          m: matrixFor(rctx.baseMatrix, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) }, bW * ax, bH * ay) });
+        return;
+      }
+      rctx.gpuFlush();
+    }
     outputCtx.save();
     applyTransform(outputCtx, worldTr, { top: -bH * ay, bottom: bH * (1 - ay) });
     outputCtx.globalAlpha = totalAlpha;
