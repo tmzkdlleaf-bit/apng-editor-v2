@@ -2,7 +2,7 @@
 // 규칙이 바뀌면 여기만 고친다. 각 항목에 source(출처 한 줄)와 checked(확인 날짜).
 //
 // 프리셋 필드:
-//   id, name, format('apng'|'webp'|'gif')
+//   id, name, format('apng'|'webp'|'gif'|'png-seq'|'sprite'|'mp4')
 //   maxWidth?, maxHeight?  크기 제한(이 안에 맞춘 크기를 "크기 1"로 본다)
 //   trim?                  투명 여백 잘라내기
 //   targetBytes?           목표 용량(이하). 없으면 줄이지 않고 최고 화질로 1회.
@@ -43,6 +43,11 @@ export const DEFAULT_PRESETS = [
     id: 'archive', name: '고화질 보관', format: 'apng', colors: 0,
     source: '무손실 APNG — 원본 화질 보관용',
     checked: '2026-10-06',
+  },
+  {
+    id: 'video-mp4', name: '영상 (MP4)', format: 'mp4',
+    source: 'H.264 MP4 — 어디서나 재생·업로드. 투명은 담지 못해 채움색으로 칠한다. 소리 없음(R35)',
+    checked: '2026-12-04',
   },
   {
     id: 'png-seq', name: 'PNG 묶음(한 장씩)', format: 'png-seq',

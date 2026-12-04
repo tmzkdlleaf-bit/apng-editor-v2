@@ -7,6 +7,7 @@ import { decodeAnim } from '../../core/io/anim-decode.js';
 import { getPresets, getPreset, isDefaultPreset, saveUserPreset } from '../../export/presets.js';
 import { exportAnimation, getExportWarnings, exportPngSequence, exportSpriteSheet } from '../../export/index.js';
 import { fitToTarget, exportMany } from '../../export/fit.js';
+import { exportVideo, isVideoExportSupported, estimateVideoBytes, VIDEO_QUALITY } from '../../export/video.js';
 import { variantAssetIds } from '../../core/doc/variants.js';
 import { showToast } from '../shell/status.js';
 import { saveFile } from '../../platform/index.js';
@@ -19,9 +20,14 @@ const SETTINGS_KEY = 'apng2.exportSettings';
 const SCALE_MULS = [1, 0.75, 0.5, 0.25];
 const APNG_COLORS = [{ v: 0, label: '무손실' }, { v: 256, label: '256색' }, { v: 128, label: '128색' }, { v: 64, label: '64색' }, { v: 32, label: '32색' }];
 // 형식 세그먼트(R13-2: PNG 묶음·스프라이트 추가). zip 형식은 목표 용량·함께 만들기·맞추기 방식을 쓰지 않는다.
-const FORMAT_SEG = [['apng', 'APNG'], ['webp', 'WebP'], ['gif', 'GIF'], ['png-seq', 'PNG 묶음'], ['sprite', '스프라이트']];
+// R35: MP4(영상) 추가 — 목표 용량·함께 만들기·반복·투명 여백을 쓰지 않는다.
+const FORMAT_SEG = [['apng', 'APNG'], ['webp', 'WebP'], ['gif', 'GIF'], ['mp4', 'MP4'], ['png-seq', 'PNG 묶음'], ['sprite', '스프라이트']];
 const ZIP_FORMATS = new Set(['png-seq', 'sprite']);
 const isZipFormat = (f) => ZIP_FORMATS.has(f);
+const isVideoFormat = (f) => f === 'mp4';
+// 목표 맞추기·함께 만들기·반복 설정을 쓰지 않는 형식
+const isPlainFormat = (f) => isZipFormat(f) || isVideoFormat(f);
+const VIDEO_UNSUPPORTED = '이 브라우저는 영상 압축을 지원하지 않습니다. 크롬·엣지 최신판이나 설치형 앱에서 쓸 수 있습니다.';
 
 function createCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
@@ -46,6 +52,8 @@ function defaultSettings(preset) {
     loopCount: 1,
     allowFrameReduction: false,
     fitMode: 'quality',    // 'quality'(화질 우선) | 'keepSize'(크기 유지) | 'keepColor'(색 유지)
+    videoQuality: 'normal', // R35 영상 화질(높음·보통·낮음). 바꿀 수 있는 기본값.
+    fillColor: '#000000',   // R35 영상의 투명한 곳을 칠할 색. 바꿀 수 있는 기본값.
     modified: false,
   };
 }
@@ -67,6 +75,9 @@ export function initExport(store, editorState, projectApi = null) {
   const _dds = [];  // 현재 떠 있는 드롭다운들(재렌더·닫기 때 정리)
 
   let settings = loadSettings();
+  // R35: 영상 압축 지원 여부(기능 감지). null = 아직 모름.
+  let videoOk = null;
+  isVideoExportSupported().then((ok) => { videoOk = ok; if (open) renderSettings(); }).catch(() => { videoOk = false; });
 
   function loadSettings() {
     const base = defaultSettings(getPresets()[0]);
@@ -99,6 +110,7 @@ export function initExport(store, editorState, projectApi = null) {
         <div class="ex-left">
           <div class="ex-preview-wrap">
             <img class="ex-preview" alt="출력 미리보기" style="display:none;">
+            <video class="ex-preview-video" muted loop playsinline controls style="display:none;" aria-label="영상 미리보기"></video>
             <div class="ex-preview-empty" id="ex-preview-empty">
               <div class="ex-preview-msg">만드는 중…</div>
               <div class="ex-preview-bar"><div class="ex-preview-bar-fill" id="ex-preview-bar-fill"></div></div>
@@ -137,7 +149,8 @@ export function initExport(store, editorState, projectApi = null) {
   document.body.appendChild(modal);
 
   const $ = (sel) => modal.querySelector(sel);
-  const previewImg = $('.ex-preview');
+  const previewImg = $('img.ex-preview');
+  const previewVideo = $('video.ex-preview-video');
   const previewEmpty = $('#ex-preview-empty');
   const infoEl = $('#ex-info');
   const sizeEl = $('#ex-size');
@@ -189,8 +202,14 @@ export function initExport(store, editorState, projectApi = null) {
     const preset = getPreset(settings.presetId);
     const modifiedTag = settings.modified ? ' <span class="ex-modified">(수정됨)</span>' : '';
     const zip = isZipFormat(settings.format);
+    const video = isVideoFormat(settings.format);
+    const plain = zip || video;
+    const docBg = store.get().meta.background;
+    const docSolid = docBg?.type === 'solid' && docBg.color;
     // png-seq·sprite 는 PNG 색상 수 선택(apng 과 같은 드롭다운).
-    const colorField = (settings.format === 'apng' || zip)
+    const colorField = video
+      ? `<label>화질</label><span class="ex-dd" data-dd="videoQuality"></span>`
+      : (settings.format === 'apng' || zip)
       ? `<label>색상 수</label><span class="ex-dd" data-dd="colors"></span>`
       : settings.format === 'webp'
       ? `<label>품질</label><span class="ex-quality-row"><input class="ex-ctl" data-k="lossless" type="checkbox" ${settings.lossless ? 'checked' : ''} id="ex-ll"><label for="ex-ll" class="ex-inline">무손실</label><input class="ex-ctl" data-k="quality" type="range" min="30" max="100" value="${settings.quality}" ${settings.lossless ? 'disabled' : ''}><span id="ex-qval">${settings.quality}</span></span>`
@@ -205,27 +224,34 @@ export function initExport(store, editorState, projectApi = null) {
       </div>
       <div class="ex-row"><label>형식</label>
         <div class="ex-seg" role="group" aria-label="형식">
-          ${FORMAT_SEG.map(([f, l]) => `<button type="button" class="ex-seg-btn${settings.format === f ? ' is-on' : ''}" data-format="${f}">${l}</button>`).join('')}
+          ${FORMAT_SEG.map(([f, l]) => {
+            const off = isVideoFormat(f) && videoOk === false;
+            return `<button type="button" class="ex-seg-btn${settings.format === f ? ' is-on' : ''}" data-format="${f}"${off ? ` disabled title="${VIDEO_UNSUPPORTED}"` : ''}>${l}</button>`;
+          }).join('')}
         </div>
       </div>
       <div class="ex-row"><label>크기</label>
         <span class="ex-dd" data-dd="scaleMul"></span>
       </div>
       <div class="ex-row">${colorField}</div>
-      <div class="ex-row"><label>투명 여백</label><label class="ex-inline"><input type="checkbox" class="ex-ctl" data-k="trim" ${settings.trim ? 'checked' : ''}>잘라내기</label></div>
-      <div class="ex-row"${zip ? ' style="display:none;"' : ''}><label>반복</label>
+      <div class="ex-row"${video ? ' style="display:none;"' : ''}><label>투명 여백</label><label class="ex-inline"><input type="checkbox" class="ex-ctl" data-k="trim" ${settings.trim ? 'checked' : ''}>잘라내기</label></div>
+      ${video ? `<div class="ex-row"><label>빈 곳 색</label>${docSolid
+        ? `<span class="ex-note">문서 배경색이 그대로 나옵니다.</span>`
+        : `<span class="ex-quality-row"><input type="color" class="ex-ctl ex-color" data-k="fillColor" value="${/^#[0-9a-f]{6}$/i.test(settings.fillColor) ? settings.fillColor : '#000000'}" aria-label="빈 곳 색"><span class="ex-note">영상은 투명을 담지 못해 이 색으로 칠합니다.</span></span>`}</div>` : ''}
+      <div class="ex-row"${plain ? ' style="display:none;"' : ''}><label>반복</label>
         <span class="ex-loops">
           <label class="ex-inline"><input type="radio" name="ex-loop" class="ex-ctl" data-k="loopMode" value="infinite" ${settings.loopMode === 'infinite' ? 'checked' : ''}>무한</label>
           <label class="ex-inline"><input type="radio" name="ex-loop" class="ex-ctl" data-k="loopMode" value="count" ${settings.loopMode === 'count' ? 'checked' : ''}>횟수</label>
           <input type="number" class="ex-ctl" data-k="loopCount" min="1" max="1000" value="${settings.loopCount}" ${settings.loopMode === 'count' ? '' : 'disabled'} style="width:64px;">
         </span>
       </div>
-      <div class="ex-row"${zip ? ' style="display:none;"' : ''}><label>프레임 줄이기</label><label class="ex-inline"><input type="checkbox" class="ex-ctl" data-k="allowFrameReduction" ${settings.allowFrameReduction ? 'checked' : ''}>목표 못 맞출 때 허용</label></div>
-      <div class="ex-row"${zip ? ' style="display:none;"' : ''}><label>맞추기 방식</label>
+      <div class="ex-row"${plain ? ' style="display:none;"' : ''}><label>프레임 줄이기</label><label class="ex-inline"><input type="checkbox" class="ex-ctl" data-k="allowFrameReduction" ${settings.allowFrameReduction ? 'checked' : ''}>목표 못 맞출 때 허용</label></div>
+      <div class="ex-row"${plain ? ' style="display:none;"' : ''}><label>맞추기 방식</label>
         <div class="ex-seg" role="group" aria-label="맞추기 방식">
           ${[['quality', '화질 우선'], ['keepSize', '크기 유지'], ['keepColor', '색 유지']].map(([v, l]) => `<button type="button" class="ex-mode-btn${settings.fitMode === v ? ' is-on' : ''}" data-mode="${v}">${l}</button>`).join('')}
         </div>
       </div>
+      ${video ? `<div class="ex-row"><span class="ex-note">${videoOk === false ? VIDEO_UNSUPPORTED : '소리 없는 MP4(H.264)입니다. 한 번 재생 길이로 만들고, 반복은 재생기가 합니다.'}</span></div>` : ''}
       ${zip ? `<div class="ex-row"><span class="ex-note">${settings.format === 'png-seq' ? '프레임마다 PNG 한 장 + timing.json 을 zip 으로 저장합니다.' : '모든 프레임을 한 장 PNG 격자로 + sheet.json 을 zip 으로 저장합니다.'}</span></div>` : ''}
     `;
     // 컨트롤 이벤트
@@ -263,6 +289,9 @@ export function initExport(store, editorState, projectApi = null) {
     // 메모리 버튼 등으로 들어온 비표준 배율도 목록에 넣어 표시한다.
     const scaleVals = [...new Set([...SCALE_MULS, settings.scaleMul])].sort((a, b) => b - a);
     _mountDropdown('scaleMul', scaleVals.map((s) => ({ value: String(s), label: `${Math.round(s * 100)}%` })), String(settings.scaleMul), (v) => _setSetting('scaleMul', parseFloat(v)));
+    if (video) {
+      _mountDropdown('videoQuality', Object.entries(VIDEO_QUALITY).map(([v, q]) => ({ value: v, label: q.label })), settings.videoQuality ?? 'normal', (v) => _setSetting('videoQuality', v));
+    }
     if (settings.format === 'apng' || isZipFormat(settings.format)) {
       _mountDropdown('colors', APNG_COLORS.map((c) => ({ value: String(c.v), label: c.label })), String(settings.colors), (v) => _setSetting('colors', parseFloat(v)));
     }
@@ -344,7 +373,8 @@ export function initExport(store, editorState, projectApi = null) {
   }
 
   function renderTarget() {
-    const t = currentTarget();
+    // 영상은 목표 용량 맞추기를 쓰지 않는다(화질로 정한다).
+    const t = isVideoFormat(settings.format) ? null : currentTarget();
     fitBtn.style.display = t == null ? 'none' : '';
     if (t == null) { targetEl.textContent = '목표 용량 없음'; targetEl.className = 'ex-target'; return; }
     targetEl.textContent = `목표 ${fmtBytes(t)} 이하`;
@@ -361,7 +391,8 @@ export function initExport(store, editorState, projectApi = null) {
   function renderWarnings() {
     const doc = store.get();
     const loops = settings.loopMode === 'infinite' ? 0 : Math.max(1, settings.loopCount);
-    const ws = getExportWarnings(doc, { loops, motions: motionRegistry, effects: effectsRegistry });
+    // 영상은 한 번 재생으로 만든다 — 반복 이음새·원샷 경고는 해당 없다(R35).
+    const ws = isVideoFormat(settings.format) ? [] : getExportWarnings(doc, { loops, motions: motionRegistry, effects: effectsRegistry });
     const lines = [];
     if (doc.meta.playback === 'pingpong') lines.push('핑퐁: 앞뒤로 재생됩니다(0→N→0).');
     for (const w of ws) {
@@ -385,8 +416,8 @@ export function initExport(store, editorState, projectApi = null) {
 
   function renderTogether() {
     // zip 형식(PNG 묶음·스프라이트)은 함께 만들기(목표 맞추기 경로)와 섞지 않는다(R13-2).
-    if (isZipFormat(settings.format)) { togetherEl.textContent = ''; return; }
-    const presets = getPresets().filter((p) => p.id !== settings.presetId && !isZipFormat(p.format));
+    if (isPlainFormat(settings.format)) { togetherEl.textContent = ''; return; }
+    const presets = getPresets().filter((p) => p.id !== settings.presetId && !isPlainFormat(p.format));
     // 용도 이름은 사용자·localStorage 에서 온 글자다 — textContent 로 넣어 HTML 해석을 막는다(R7-7).
     togetherEl.textContent = '';
     const title = document.createElement('div'); title.className = 'ex-together-title'; title.textContent = '함께 만들기';
@@ -417,19 +448,28 @@ export function initExport(store, editorState, projectApi = null) {
     const url = URL.createObjectURL(result.blob);
     result.url = url;
     lastResult = result;
-    previewImg.src = url;
-    previewImg.style.display = '';           // 결과 보이기
+    const isVid = result.format === 'mp4';
+    if (isVid) {
+      previewImg.removeAttribute('src'); previewImg.style.display = 'none';
+      previewVideo.src = url; previewVideo.style.display = '';
+      previewVideo.play?.().catch(() => {});
+    } else {
+      previewVideo.pause?.(); previewVideo.removeAttribute('src'); previewVideo.style.display = 'none';
+      previewImg.src = url;
+      previewImg.style.display = '';           // 결과 보이기
+    }
     previewEmpty.style.display = 'none';
     infoEl.textContent = `${result.width} × ${result.height} · ${result.frameCount}프레임 · ${fmtDuration(result.durationMs)}`;
     sizeEl.textContent = fmtBytes(result.bytes);
     // 애니메이션 형식(APNG·WebP·GIF)만 "화면에서 미리보기"를 쓴다(zip 형식은 숨김, R14-2).
-    ccfBtn.style.display = isZipFormat(settings.format) ? 'none' : '';
+    ccfBtn.style.display = (isPlainFormat(settings.format) || isVid) ? 'none' : '';
     renderTarget();
   }
 
   // 결과 나오기 전: 체커 배경 + "만드는 중…" placeholder 표시(깨진 이미지 아이콘 방지).
   function showPreviewPending() {
     previewImg.style.display = 'none';
+    previewVideo.pause?.(); previewVideo.style.display = 'none';
     previewEmpty.style.display = '';
   }
 
@@ -446,15 +486,24 @@ export function initExport(store, editorState, projectApi = null) {
     };
     if (settings.format === 'apng' || isZipFormat(settings.format)) o.colors = settings.colors;
     if (settings.format === 'webp') { o.lossless = settings.lossless ? 1 : 0; o.quality = settings.quality; }
+    if (isVideoFormat(settings.format)) { o.quality = settings.videoQuality ?? 'normal'; o.fillColor = settings.fillColor ?? '#000000'; }
     return o;
   }
 
   function scheduleEstimate() {
     if (!open || !deps) return;
     clearTimeout(estTimer);
-    // zip 형식은 용량 예상 대신 첫 프레임만 APNG 로 미리보기(zip 전체를 미리 만들지는 않는다).
-    if (isZipFormat(settings.format)) {
-      sizeEl.textContent = 'zip 으로 저장';
+    // zip 형식·영상은 전체를 미리 만들지 않는다. 첫 프레임만 APNG 로 미리보기.
+    //   영상은 1080p·60초면 몇 분 걸리므로 설정을 바꿀 때마다 만들지 않고, 예상 용량은 화질(비트레이트)×길이로 계산한다.
+    if (isPlainFormat(settings.format)) {
+      const vid = isVideoFormat(settings.format);
+      const plainLabel = () => {
+        if (!vid) return 'zip 으로 저장';
+        if (videoOk === false) return '영상 압축 미지원';
+        const preset = getPreset(settings.presetId);
+        return '약 ' + fmtBytes(estimateVideoBytes(store.get(), { scale: baseScaleOf(preset) * settings.scaleMul, quality: settings.videoQuality ?? 'normal' })) + ' (예상)';
+      };
+      sizeEl.textContent = plainLabel();
       estTimer = setTimeout(async () => {
         if (estCtrl) estCtrl.abort();
         estCtrl = new AbortController();
@@ -464,7 +513,8 @@ export function initExport(store, editorState, projectApi = null) {
           o.format = 'apng'; o.colors = settings.colors; o.range = { start: 0, end: 0 };
           const res = await exportAnimation(doc, o);
           setPreview(res);
-          sizeEl.textContent = 'zip 으로 저장';
+          sizeEl.textContent = plainLabel();
+          if (vid) infoEl.textContent = `첫 프레임 미리보기 · 내보내면 영상으로 재생됩니다`;
         } catch (err) { if (err?.name !== 'AbortError') showPreviewPending(); }
       }, 500);
       return;
@@ -513,6 +563,7 @@ export function initExport(store, editorState, projectApi = null) {
   function errText(err) {
     if (err?.code === 'memory') return '캔버스·프레임 수가 커서 메모리가 부족합니다. 크기를 줄여 보세요.';
     if (err?.code === 'sheet-too-large') return '스프라이트 시트가 캔버스 한계(16384px)를 넘습니다. 크기를 줄이거나 프레임을 나누세요.';
+    if (err?.code === 'video-unsupported') return VIDEO_UNSUPPORTED;
     if (err?.code === 'zip-too-large') return '묶음 파일이 4GB 를 넘습니다. 크기를 줄이거나 나눠서 내보내세요.';
     return err?.message ?? String(err);
   }
@@ -521,7 +572,7 @@ export function initExport(store, editorState, projectApi = null) {
     if (running || !deps) return;
     const myDeps = deps;  // 이 작업이 쓰는 비트맵. 재열기로 교체되면 finally 에서 이걸 닫는다.
     const preset = getPreset(settings.presetId);
-    if (!preset || preset.targetBytes == null) return;
+    if (!preset || preset.targetBytes == null || isVideoFormat(settings.format)) return;
     const doc = store.get();
     stopEstimate();
     hideMemButton();
@@ -582,7 +633,28 @@ export function initExport(store, editorState, projectApi = null) {
       }
     } catch {}
     try {
-      if (isZipFormat(settings.format)) {
+      if (isVideoFormat(settings.format)) {
+        // R35: 영상 — 한 프레임씩 그려 바로 압축(메모리에 쌓지 않음).
+        if (videoOk === false) throw Object.assign(new Error(VIDEO_UNSUPPORTED), { code: 'video-unsupported' });
+        setStep('영상 만드는 중…');
+        const t0 = performance.now();
+        const res = await exportVideo(doc, buildOpts({
+          signal: abortCtrl.signal,
+          onProgress: (p) => {
+            if (p.phase === 'finish') { setStep('마무리 중…'); setBar(1, 1); return; }
+            const sec = (performance.now() - t0) / 1000;
+            const left = p.done > 0 ? Math.round(sec / p.done * (p.total - p.done)) : 0;
+            setStep(`그리며 압축 중 ${p.done}/${p.total} · 남은 시간 약 ${left}초`); setBar(p.done, p.total);
+          },
+        }));
+        setPreview(res);
+        lastResult.filename = res.settings.filename;
+        infoEl.textContent = `${res.width} × ${res.height} · ${res.frameCount}프레임 · ${fmtDuration(res.durationMs)} · ${res.settings.fps}fps`;
+        sizeEl.textContent = fmtBytes(res.bytes);
+        download(res.blob, res.settings.filename);
+        window.__lastExport = { filename: res.settings.filename, mime: res.settings.mime, bytes: res.bytes };
+        setStep(`저장 완료: ${fmtBytes(res.bytes)} (${((performance.now() - t0) / 1000).toFixed(1)}초)`);
+      } else if (isZipFormat(settings.format)) {
         // PNG 묶음 / 스프라이트 시트 → zip 하나(R13-2).
         setStep('만드는 중…');
         const fn = settings.format === 'png-seq' ? exportPngSequence : exportSpriteSheet;
@@ -788,6 +860,7 @@ export function initExport(store, editorState, projectApi = null) {
     modal.style.display = 'none';
     clearTimeout(estTimer);
     if (estCtrl) { estCtrl.abort(); estCtrl = null; }
+    previewVideo.pause?.(); previewVideo.removeAttribute('src');
     if (lastResult?.url) { URL.revokeObjectURL(lastResult.url); }
     lastResult = null;
     // 굽는 중이면 실제로 멈춘 뒤(run 의 finally) 비트맵을 닫는다. 아니면 지금 닫는다.
@@ -823,6 +896,8 @@ export function initExport(store, editorState, projectApi = null) {
       allowFrameReduction: settings.allowFrameReduction,
       mode: settings.fitMode,
       loops: settings.loopMode === 'infinite' ? 0 : Math.max(1, settings.loopCount),
+      videoQuality: settings.videoQuality ?? 'normal',
+      fillColor: settings.fillColor ?? '#000000',
     };
   }
   const setTab = initSetTab({ container: setPanel, store, editorState, getContext });

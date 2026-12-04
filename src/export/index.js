@@ -7,6 +7,7 @@ import { composeSheet, checkSheetLimit, SHEET_MAX_DIM } from '../core/export/she
 import { applyVariant, safeVariantName } from '../core/doc/variants.js';
 import { encode, encodePngSeq } from './encode.js';
 import { buildZip } from './zip.js';
+import { exportVideo } from './video.js';
 
 const FORMAT_INFO = {
   // APNG 확장자는 .png (코코포리아·디스코드 업로드 호환). 바꿀 수 있는 기본값.
@@ -16,6 +17,8 @@ const FORMAT_INFO = {
   // PNG 묶음·스프라이트 시트는 zip 하나로 묶어 저장한다(R13-2).
   'png-seq': { ext: 'zip', mime: 'application/zip' },
   sprite:    { ext: 'zip', mime: 'application/zip' },
+  // R35: 영상(H.264). 소리는 오디오 묶음에서.
+  mp4:       { ext: 'mp4', mime: 'video/mp4' },
 };
 
 const ZIP_MIME = 'application/zip';
@@ -291,7 +294,8 @@ export async function exportSet(doc, opts = {}) {
     if (opts.loops != null) baseOpts.loops = opts.loops;
 
     let res;
-    if (format === 'png-seq')      res = await exportPngSequence(tempDoc, baseOpts);
+    if (format === 'mp4')          res = await exportVideo(tempDoc, { ...baseOpts, quality: opts.videoQuality ?? 'normal', fillColor: opts.fillColor ?? '#000000' });
+    else if (format === 'png-seq') res = await exportPngSequence(tempDoc, baseOpts);
     else if (format === 'sprite')  res = await exportSpriteSheet(tempDoc, baseOpts);
     else if (target != null) {
       // 목표 용량 맞추기 — 변형마다 따로 맞춘다.
@@ -319,6 +323,7 @@ export async function exportSet(doc, opts = {}) {
 }
 
 export { FORMAT_INFO };
+export { exportVideo };
 
 // R34d: 엔진을 넘겨받지 않았으면 내보내기용 엔진을 여기서 만들고, 끝나면(실패·취소 포함) 작업 캔버스 메모리를 바로 놓는다.
 //   1080p 내보내기 엔진은 작업 캔버스를 수백 MB 까지 쥘 수 있어 브라우저가 나중에 치우기를 기다리지 않는다.

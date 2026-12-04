@@ -134,6 +134,22 @@ for (const theme of ['dark', 'light']) {
     }, null, { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(200);
     await shot('11-export');
+    // 11b·11c R35 영상(MP4): 형식을 MP4 로 → 설정 칸, 내보낸 뒤 영상 미리보기
+    const mp4Btn = page.locator('.ex-seg-btn[data-format="mp4"]');
+    if (await mp4Btn.isEnabled()) {
+      await mp4Btn.click();
+      await page.waitForFunction(() => /예상/.test(document.querySelector('#ex-size')?.textContent ?? ''), null, { timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      await shot('11b-export-mp4');
+      await page.evaluate(() => { window.__lastExport = null; });
+      await page.click('#ex-run');
+      await page.waitForFunction(() => window.__lastExport && window.__lastExport.bytes > 0, null, { timeout: 60000 }).catch(() => {});
+      await page.evaluate(() => { const v = document.querySelector('video.ex-preview-video'); if (v) { v.pause(); v.currentTime = 0.5; } });
+      await page.waitForTimeout(400);
+      await shot('11c-export-mp4-done');
+      await page.click('.ex-seg-btn[data-format="apng"]');   // 다음 실행을 위해 형식 되돌리기
+      await page.waitForTimeout(200);
+    }
     await page.keyboard.press('Escape');
 
     // 12 단축키 안내 — 메뉴 막대 "도움말 › 단축키 안내"(R23c)

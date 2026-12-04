@@ -10,6 +10,7 @@
 | pako/   | pako.min.js  | https://github.com/nodeca/pako | 2.1.0 (minified) | MIT AND Zlib |
 | omggif/ | omggif.js    | https://github.com/deanm/omggif | 커밋 기준 복사 | MIT |
 | webp/   | webp-wasm.js, webp-wasm.wasm, index.js | npm `wasm-webp` (libwebp WebPAnimEncoder) | 0.1.0 | MIT |
+| mp4-muxer/ | mp4-muxer.js, LICENSE | npm `mp4-muxer` (https://github.com/Vanilagy/mp4-muxer) `build/mp4-muxer.mjs` | 5.2.2 | MIT |
 
 ## ES 모듈 감싸개 메모
 
@@ -30,3 +31,9 @@
 - emscripten은 `typeof importScripts == 'function'`으로 워커를 감지한다. **모듈 워커에는 importScripts가 없어**
   '셸' 환경으로 오판하고 wasm을 못 읽는다. `src/export/webp-env-shim.js`가 워커에서 더미 importScripts를
   깔아(실호출 안 함) 워커(=fetch) 경로를 타게 한다. 이 shim은 webp import보다 먼저 평가되어야 한다.
+
+## mp4-muxer (5.2.2) — R35 영상
+
+- `build/mp4-muxer.mjs`를 `mp4-muxer.js`로 이름만 바꿔 복사했다(내용 수정 없음). 이미 ES 모듈이라 감싸개가 없다.
+- 압축은 브라우저 내장 WebCodecs(`VideoEncoder`, H.264)가 하고, 이 라이브러리는 압축된 조각을 MP4 상자 구조로 묶기만 한다.
+- 소리 트랙(AAC·Opus)도 같은 `Muxer`에 넣을 수 있다(오디오 묶음에서 사용).

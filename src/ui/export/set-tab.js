@@ -145,7 +145,7 @@ export function initSetTab({ container, store, editorState, getContext }) {
     if (_busy) return;
     const v = variants();
     if (!v.rows.length) { showToast('내보낼 변형이 없습니다.'); return; }
-    const { preset, format, scale, name, colors, lossless, quality, allowFrameReduction, mode, loops } = getContext();
+    const { preset, format, scale, name, colors, lossless, quality, allowFrameReduction, mode, loops, videoQuality, fillColor } = getContext();
 
     // 필요한 모든 에셋(기본 레이어 + 변형 이미지 슬롯) 비트맵을 미리 로드.
     const doc = store.get();
@@ -172,7 +172,7 @@ export function initSetTab({ container, store, editorState, getContext }) {
     try {
       const res = await exportSet(doc, {
         rows: v.rows, preset, format, scale, name,
-        colors, lossless, quality, allowFrameReduction, mode, loops,
+        colors, lossless, quality, allowFrameReduction, mode, loops, videoQuality, fillColor,
         createCanvas: _createCanvas, assets, effects: effectsRegistry, motions: motionRegistry,
         signal: _abort.signal,
         onProgress: (p) => { if (p.phase === 'done' || p.phase === 'start') statusEl.textContent = `${p.index + 1}/${p.total} ${p.name} ${p.phase === 'done' ? '완료' : '만드는 중'}`; },
