@@ -23,11 +23,11 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
   const controls = [];
   const keyToggles = {}; // key -> { kt, pd, sync }
   let dragging = false;
-  // R43: 숫자 파라미터 식 — 효과 레이어 자신(쌓은 효과 아님)·하나 선택일 때만.
+  // R43: 숫자 파라미터 식 — 하나 선택일 때만. R44: 쌓은 효과(fxId)도.
   const exprBtns = {};   // key -> { eb, pd }
   const exprPanel = createExprPanel(store, editorState);
   exprPanel.onChange = () => refresh();
-  const _exprTarget = () => { const l = targets(); return l.length === 1 && !l[0].fxId ? l[0] : null; };
+  const _exprTarget = () => { const l = targets(); return l.length === 1 ? l[0] : null; };
 
   const _holder = (t) => { const l = store.get().layers[t.id]; return t.fxId ? l?.fx?.[t.fxId] : l; };
   const _animPath = (t, key) => (t.fxId ? `fx.${t.fxId}.paramAnim.${key}` : `paramAnim.${key}`);
@@ -219,7 +219,7 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
     if (_exprTarget()) {
       const eb = createExprButton({ label: pd.label, onClick: () => {
         const t = _exprTarget(); if (!t) return;
-        const path = `paramAnim.${pd.key}`, cur = exprPanel.current();
+        const path = _animPath(t, pd.key), cur = exprPanel.current();
         if (cur && cur.id === t.id && cur.path === path) exprPanel.close();
         else exprPanel.open({ id: t.id, path, label: pd.label });
       } });
@@ -268,12 +268,16 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
     const l = t ? store.get().layers[t.id] : null;
     if (exprPanel.current() && (!l || exprPanel.current().id !== l.id)) exprPanel.close();
     else exprPanel.refresh();
-    const shown = l && Object.keys(exprBtns).length ? evalEffectParams(l, effectDef, f, store.get()) : null;
+    const h = t ? _holder(t) : null;
+    const shown = l && h && Object.keys(exprBtns).length
+      ? evalEffectParams(t.fxId ? { params: h.params, paramAnim: h.paramAnim } : l, effectDef, f, store.get(), { layerId: l.id, prefix: t.fxId ? `fx.${t.fxId}.paramAnim` : 'paramAnim' })
+      : null;
     for (const k of Object.keys(exprBtns)) {
-      const { eb, pd, row } = exprBtns[k];
-      const st = l ? exprState(l, `paramAnim.${k}`) : { has: false, on: false, error: false };
+      const { eb, row } = exprBtns[k];
+      const path = t ? _animPath(t, k) : `paramAnim.${k}`;
+      const st = l ? exprState(l, path) : { has: false, on: false, error: false };
       const cur = exprPanel.current();
-      eb.update({ ...st, open: !!(cur && cur.path === `paramAnim.${k}`), disabled: !l });
+      eb.update({ ...st, open: !!(cur && cur.path === path), disabled: !l });
       row.classList.toggle('has-expr', st.on);
       if (st.on && shown && !dragging) keyToggles[k]?.sync?.(shown[k]);
     }

@@ -5,7 +5,8 @@
 //   has: 식이 저장돼 있음 / on: 켜져 있음 / error: 식에 오류 / open: 지금 입력 칸이 이 값을 보고 있음
 //
 // createExprPanel(store, editorState) → { el, open({ id, path, label }), close(), refresh(), current() }
-//   id: 레이어 id, path: 'transform.rotation' · 'paramAnim.speed' 처럼 레이어 안 경로.
+//   id: 레이어 id, path: 'transform.rotation' · 'paramAnim.speed' · 'fx.<id>.paramAnim.speed' 처럼 레이어 안 경로.
+//   카메라(R44): id = null, path = 'camera.x' · 'camera.y' · 'camera.zoom' (문서 안 경로).
 //   입력을 바꾸면 바로 문법 검사만 하고, 칸을 벗어나거나 Ctrl+Enter 에서 저장(되돌리기 1건).
 import { compileExpr, runExpr, lastExprError } from '../../core/anim/expr.js';
 import { exprCtx } from '../../core/anim/evaluate.js';
@@ -35,6 +36,7 @@ const EXAMPLES = [
   { label: '출렁임', src: 'value + sin(time * 3) * 20' },
   { label: '흔들기', src: 'wiggle(2, 15)' },
   { label: '계속 돌기', src: 'time * 90' },
+  { label: '키 되풀이', src: 'loopOut()' },
   { label: '다른 레이어 따라가기', src: 'layer("레이어 이름").x + 100' },
 ];
 
@@ -71,7 +73,7 @@ export function createExprPanel(store, editorState) {
 
   const foot = document.createElement('div'); foot.className = 'expr-foot';
   const help = document.createElement('span'); help.className = 'expr-help';
-  help.textContent = 'time 초 · frame 프레임 · value 키프레임 값 · wiggle(빈도, 크기) · layer("이름").x';
+  help.textContent = 'time 초 · frame 프레임 · value 키프레임 값 · wiggle(빈도, 크기) · loopOut() · valueAt(초) · layer("이름").x';
   const clearBtn = document.createElement('button'); clearBtn.type = 'button'; clearBtn.className = 'quiet sm'; clearBtn.textContent = '식 지우기';
   foot.append(help, clearBtn);
 
@@ -79,10 +81,14 @@ export function createExprPanel(store, editorState) {
 
   let target = null;   // { id, path, label }
 
-  function _prop() {
+  function _root() {
     if (!target) return null;
-    const l = store.get().layers[target.id];
-    return l ? getProp(l, target.path) : null;
+    const doc = store.get();
+    return target.id == null ? doc : doc.layers[target.id];
+  }
+  function _prop() {
+    const r = _root();
+    return r ? getProp(r, target.path) : null;
   }
 
   function _validate() {
@@ -95,7 +101,7 @@ export function createExprPanel(store, editorState) {
     const f = editorState.get().f;
     const prop = _prop();
     const base = prop ? Number(evalProp(prop, f)) || 0 : 0;
-    const v = runExpr({ expr: { on: true, src } }, base, exprCtx(doc, target.id, target.path, f, null));
+    const v = runExpr({ ...(prop ?? {}), expr: { on: true, src } }, base, exprCtx(doc, target.id, target.path, f, null, prop));
     const err = lastExprError(target.id, target.path);
     if (err) { status.textContent = `오류: ${err}`; status.classList.add('is-error'); return err; }
     status.textContent = `지금 프레임 값: ${Math.round(v * 1000) / 1000}`;
@@ -158,8 +164,7 @@ export function createExprPanel(store, editorState) {
   // 문서·프레임이 바뀌면(다른 곳에서 되돌리기 등) 칸을 맞춘다. 입력 중이면 글은 건드리지 않는다.
   function refresh() {
     if (!target) return;
-    const l = store.get().layers[target.id];
-    if (!l) { close(); return; }
+    if (!_root()) { close(); return; }
     const e = _prop()?.expr;
     if (document.activeElement !== ta) ta.value = e?.src ?? '';
     onChk.checked = !!e?.on;
@@ -173,11 +178,11 @@ export function createExprPanel(store, editorState) {
   };
 }
 
-// 한 값의 식 상태(단추 표시용).
-export function exprState(layer, path) {
-  const p = layer ? getProp(layer, path) : null;
+// 한 값의 식 상태(단추 표시용). root = 레이어(카메라면 문서), layerId 는 카메라면 null.
+export function exprState(root, path, layerId = root?.id) {
+  const p = root ? getProp(root, path) : null;
   const e = p?.expr;
   if (!e || !e.src) return { has: false, on: false, error: false };
   const c = compileExpr(e.src);
-  return { has: true, on: !!e.on, error: !!c.error || !!(e.on && lastExprError(layer.id, path)) };
+  return { has: true, on: !!e.on, error: !!c.error || !!(e.on && lastExprError(layerId ?? null, path)) };
 }

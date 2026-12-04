@@ -15,7 +15,10 @@ export const keyCommands = {
     const prop = _get(doc, propPath);
     const clean = expr ? { on: !!expr.on, src: String(expr.src ?? '').slice(0, 2000) } : null;
     if (!prop) {
-      if (!clean || id == null || !dotPath.startsWith('paramAnim.')) return;
+      // 효과 파라미터(paramAnim.key · fx.<id>.paramAnim.key)만 새로 만든다. 쌓은 효과는 그 효과가 있어야 한다.
+      if (!clean || id == null || !/(^|\.)paramAnim\.[^.]+$/.test(dotPath)) return;
+      const parts = dotPath.split('.');
+      if (parts[0] === 'fx' && !doc.layers[id].fx?.[parts[1]]) return;
       _pa(doc, patches, propPath, { keys: [], expr: clean });
       return;
     }

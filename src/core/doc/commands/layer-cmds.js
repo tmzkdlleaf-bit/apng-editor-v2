@@ -1,6 +1,7 @@
 // 레이어 명령 — 추가·삭제·이동·설정·그룹 시간·따라가기·그룹/풀기·복제.
 //   (R23d item 12: commands.js 에서 종류별로 떼어냄, 동작 동일)
 import { newId, createLayer } from '../schema.js';
+import { listExprs, renameLayerInSrc } from '../../anim/expr.js';
 import { localWithFollow } from '../../anim/world.js';
 import {
   _pa, _clone, _orderPath, _getOrder, _getAllDescendants, _isDescendantOrSelf,
@@ -80,8 +81,15 @@ export const layerCommands = {
   setLayer(doc, cmd, patches) {
     const { id, patch } = cmd;
     if (!doc.layers[id]) return;
+    const oldName = doc.layers[id].name;
     for (const [k, v] of Object.entries(patch)) {
       _pa(doc, patches, ['layers', id, k], v);
+    }
+    // R44: 이름이 바뀌면 다른 값의 식에 있는 layer("옛 이름") 도 새 이름으로(같은 되돌리기 1건).
+    //   옛 이름을 쓰는 다른 레이어가 아직 있으면 그 레이어를 가리키던 것일 수 있어 바꾸지 않는다.
+    if ('name' in patch && typeof oldName === 'string' && oldName && patch.name !== oldName
+        && !Object.values(doc.layers).some((l) => l.id !== id && l.name === oldName)) {
+      _renameExprRefs(doc, patches, oldName, String(patch.name ?? ''));
     }
   },
 
@@ -282,3 +290,18 @@ export const layerCommands = {
     }
   },
 };
+
+function _renameExprRefs(doc, patches, oldName, newName) {
+  for (const lid of Object.keys(doc.layers)) {
+    for (const { path, expr } of listExprs(doc.layers[lid])) {
+      const src = renameLayerInSrc(expr.src, oldName, newName);
+      if (src !== expr.src) _pa(doc, patches, ['layers', lid, ...path.split('.'), 'expr'], { ...expr, src });
+    }
+  }
+  for (const k of ['x', 'y', 'zoom']) {
+    const e = doc.camera?.[k]?.expr;
+    if (!e?.src) continue;
+    const src = renameLayerInSrc(e.src, oldName, newName);
+    if (src !== e.src) _pa(doc, patches, ['camera', k, 'expr'], { ...e, src });
+  }
+}

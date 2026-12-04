@@ -58,7 +58,7 @@ export function runFxStack(canvas, env, layer) {
     const mix = _clamp01(evalProp(fx.mix ?? { value: 1 }, f));
     if (mix <= 1e-4) continue; // mix 0 = 효과 없음
 
-    const params = evalEffectParams({ params: fx.params, paramAnim: fx.paramAnim }, def, f);
+    const params = evalEffectParams({ params: fx.params, paramAnim: fx.paramAnim }, def, f, env.doc ?? null, { layerId: layer.id, prefix: `fx.${id}.paramAnim` });
     const isBelow = Array.isArray(def.sources) && def.sources.length > 0;
     const needPre = (fx.clip !== false) || mix < 0.9999 || isBelow;
 
@@ -135,7 +135,7 @@ export function drawLeafWithFx(outputCtx, buildContent, geom, layer, worldTr, to
   wc.drawImage(content.canvas, 0, 0, content.srcCw, content.srcCh, pad, pad, cwk, chk);
   content.release?.();
 
-  runFxStack(work, { f, frameCount, fps, pool, effects, k, dW, dH, pad, blur }, layer);
+  runFxStack(work, { f, frameCount, fps, pool, effects, k, dW, dH, pad, blur, doc: rctx.doc }, layer);
 
   // R21: 가리기(masks) — 효과 다음, 변형 전. 레이어 자체 좌표에서 내용 알파를 자른다.
   if (hasActiveMasks(layer)) {

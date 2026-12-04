@@ -19,7 +19,11 @@ function _coerce(pd, v) {
 }
 
 // doc(R43, 선택): 주면 숫자 파라미터의 익스프레션(paramAnim[key].expr)을 계산한다. 없으면 예전과 같다.
-export function evalEffectParams(layer, effectDef, f, doc = null) {
+// R44: 쌓은 효과는 holder = { params, paramAnim } 라 레이어 id·경로 앞부분을 따로 받는다.
+//   exprOpt = { layerId, prefix }  (prefix 예: 'fx.fx_1.paramAnim', 기본 'paramAnim')
+export function evalEffectParams(layer, effectDef, f, doc = null, exprOpt = null) {
+  const exLayerId = exprOpt?.layerId ?? layer?.id;
+  const exPrefix = exprOpt?.prefix ?? 'paramAnim';
   const out = {};
   const defs = effectDef?.params ?? [];
   const params = layer?.params ?? {};
@@ -32,7 +36,7 @@ export function evalEffectParams(layer, effectDef, f, doc = null) {
     if (a && Array.isArray(a.keys) && a.keys.length) v = evalProp(a, f);
     else if (key in params) v = params[key];
     else v = pd.default;
-    if (doc && hasExpr(a) && (pd.type === 'float' || pd.type === 'int')) v = runExpr(a, Number(v) || 0, exprCtx(doc, layer.id, `paramAnim.${key}`, f, null));
+    if (doc && hasExpr(a) && (pd.type === 'float' || pd.type === 'int')) v = runExpr(a, Number(v) || 0, exprCtx(doc, exLayerId, `${exPrefix}.${key}`, f, null, a));
     out[key] = _coerce(pd, v);
   }
   // 정의에 없는 사용자 파라미터는 그대로 통과(방어적).

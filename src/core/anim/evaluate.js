@@ -69,14 +69,20 @@ function _applyExprs(doc, layerId, transform, base, f, motions) {
   for (const k of _EXPR_KEYS) {
     const prop = transform[k];
     if (!hasExpr(prop)) continue;
-    base[k] = runExpr(prop, base[k], exprCtx(doc, layerId, `transform.${k}`, f, motions));
+    // valueAt·loopOut 이 읽는 키프레임 값: x·y 는 곡선 경로를 아는 evalPosition
+    const at = (k === 'x' || k === 'y') ? (ff) => evalPosition(transform, ff)[k] : (ff) => evalProp(prop, ff);
+    base[k] = runExpr(prop, base[k], exprCtx(doc, layerId, `transform.${k}`, f, motions, prop, at));
   }
 }
 
 // 식 계산에 넘기는 맥락: layer("이름") 은 그 레이어의 자기 변형(그룹·따라가기 제외, 모션 포함)을 같은 프레임에서 읽는다.
-export function exprCtx(doc, layerId, path, f, motions) {
+//   prop·at(R44): valueAt·loopOut/loopIn 이 쓰는 키프레임 값 읽기(at 없으면 evalProp(prop)).
+export function exprCtx(doc, layerId, path, f, motions, prop = null, at = null) {
+  const keys = prop?.keys;
   return {
     doc, layerId, path, f, motions,
+    valueAt: prop ? (at ?? ((ff) => Number(evalProp(prop, ff)) || 0)) : null,
+    keyRange: keys && keys.length >= 2 ? [keys[0].f, keys[keys.length - 1].f] : null,
     resolveLayer: (name) => {
       const t = findLayerByName(doc, name);
       if (!t) return null;
@@ -93,6 +99,6 @@ export function evalCamera(doc, f) {
     y:    evalProp(camera.y,    f),
     zoom: evalProp(camera.zoom, f),
   };
-  for (const k of ['x', 'y', 'zoom']) if (hasExpr(camera[k])) out[k] = runExpr(camera[k], out[k], exprCtx(doc, null, `camera.${k}`, f, null));
+  for (const k of ['x', 'y', 'zoom']) if (hasExpr(camera[k])) out[k] = runExpr(camera[k], out[k], exprCtx(doc, null, `camera.${k}`, f, null, camera[k]));
   return out;
 }

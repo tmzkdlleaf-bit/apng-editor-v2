@@ -5,6 +5,9 @@ import { makeSectionShell } from './section-shell.js';
 import { createNumberField } from '../controls/number-field.js';
 import { evalProp } from '../../core/anim/prop.js';
 import { cameraHasKeys } from '../timeline/rows.js';
+import { createExprButton, createExprPanel, exprState } from '../controls/expr-editor.js';
+import { hasExpr, runExpr } from '../../core/anim/expr.js';
+import { exprCtx } from '../../core/anim/evaluate.js';
 
 // R8-1: X/Y = 화면 이동(카메라가 +X 로 가면 그림은 왼쪽으로), 줌 = 화면 가운데 기준.
 const PROPS = [
@@ -17,7 +20,10 @@ export function createCameraSection(store, editorState) {
   const { section, body } = makeSectionShell('카메라', false);
   let _batch = false;
 
-  const fields = {}; const diamonds = {};
+  const fields = {}; const diamonds = {}; const exprBtns = {};
+  // R44: 카메라 값의 식(문서 경로 camera.x 등, 레이어 id 없음)
+  const exprPanel = createExprPanel(store, editorState);
+  exprPanel.onChange = () => _refresh();
 
   for (const pd of PROPS) {
     const f = createNumberField({
@@ -37,8 +43,15 @@ export function createCameraSection(store, editorState) {
     dia.addEventListener('click', (e) => { e.stopPropagation(); _toggleKey(pd.key); });
     f.el.appendChild(dia);
     diamonds[pd.key] = dia;
+    const eb = createExprButton({ label: `카메라 ${pd.label}`, onClick: () => {
+      const path = `camera.${pd.key}`, cur = exprPanel.current();
+      if (cur && cur.path === path) exprPanel.close(); else exprPanel.open({ id: null, path, label: `카메라 ${pd.label}` });
+    } });
+    row.appendChild(eb.el);
+    exprBtns[pd.key] = { eb, row };
     body.appendChild(row);
   }
+  body.appendChild(exprPanel.el);
 
   function _set(key, value) {
     const es = editorState.get();
@@ -56,12 +69,18 @@ export function createCameraSection(store, editorState) {
     if (_batch) return;
     const es = editorState.get();
     const doc = store.get();
-    const show = es.cameraActive || cameraHasKeys(doc);
+    const show = es.cameraActive || cameraHasKeys(doc) || ['x', 'y', 'zoom'].some((k) => hasExpr(doc.camera?.[k]));
     section.style.display = show ? '' : 'none';
-    if (!show) return;
+    if (!show) { if (exprPanel.current()) exprPanel.close(); return; }
+    exprPanel.refresh();
     for (const pd of PROPS) {
       const prop = doc.camera?.[pd.key];
-      const v = prop ? evalProp(prop, es.f) : pd.def / (pd.mul ?? 1);
+      let v = prop ? evalProp(prop, es.f) : pd.def / (pd.mul ?? 1);
+      if (hasExpr(prop)) v = runExpr(prop, v, exprCtx(doc, null, `camera.${pd.key}`, es.f, null, prop));
+      const st = exprState(doc, `camera.${pd.key}`, null);
+      const cur = exprPanel.current();
+      exprBtns[pd.key].eb.update({ ...st, open: !!(cur && cur.path === `camera.${pd.key}`) });
+      exprBtns[pd.key].row.classList.toggle('has-expr', st.on);
       fields[pd.key].setValue(v * (pd.mul ?? 1));
       const atF = (prop?.keys ?? []).some(k => k.f === es.f);
       const any = (prop?.keys ?? []).length > 0;

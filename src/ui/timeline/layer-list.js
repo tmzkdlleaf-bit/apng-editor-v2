@@ -1,5 +1,6 @@
 // 타임라인 레이어 목록 패널 (왼쪽) — 그룹 계층 + 펼침 하위 행 + 끌어 놓기 + 썸네일
 import { computeRows, isSelfOrDescendant } from './rows.js';
+import { listExprs } from '../../core/anim/expr.js';
 import { createLayerAddMenu } from '../layer-add.js';
 import { createThumbnailer } from './thumbnail.js';
 import { iconMarkup } from '../icons.js';
@@ -16,6 +17,9 @@ const _TYPE_ICON = {
   shape: 'type-shape', image: 'type-image', text: 'type-text', effect: 'type-effect',
   group: 'type-group', anim: 'type-anim', adjust: 'type-adjust', instance: 'type-instance', audio: 'type-audio',
 };
+
+const _EXPR_LABEL = { 'transform.x': '위치 X', 'transform.y': '위치 Y', 'transform.scale': '크기', 'transform.scaleX': '가로', 'transform.scaleY': '세로', 'transform.rotation': '회전', 'transform.alpha': '불투명도' };
+function _exprLabel(path) { return _EXPR_LABEL[path] ?? path.split('.').pop(); }
 
 export function initLayerList(containerEl, store, editorState, deps = {}) {
   let _dragId     = null;
@@ -177,6 +181,17 @@ export function initLayerList(containerEl, store, editorState, deps = {}) {
     row.append(expandBtn, eyeBtn, lockBtn, typeEl);
     if (thumbEl) row.append(thumbEl);
     row.append(nameEl);
+
+    // R44: 켜진 식이 있으면 이름 뒤에 "식" 표시(올려 두면 어느 값인지)
+    const exprs = listExprs(layer).filter((e) => e.expr.on);
+    if (exprs.length) {
+      const badge = document.createElement('span');
+      badge.className = 'tl-expr-badge';
+      badge.textContent = '식';
+      badge.title = '식이 있는 값: ' + exprs.map((e) => _exprLabel(e.path)).join(', ');
+      badge.setAttribute('aria-label', badge.title);
+      row.append(badge);
+    }
 
     // 우클릭 → 행 메뉴(F2-8)
     row.addEventListener('contextmenu', (e) => {

@@ -37,7 +37,7 @@ export function renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, rctx, re
   if (effects && hasActiveFx(layer, effects)) {
     offCtx.setTransform(1, 0, 0, 1, 0, 0);
     runFxStack(offscreen, {
-      f, frameCount, pool, effects, renderScale,
+      f, frameCount, pool, effects, renderScale, doc: rctx.doc,
       k: renderScale, dW: rawDocWidth ?? Math.round(offW / renderScale), dH: rawDocHeight ?? Math.round(offH / renderScale), pad: 0,
     }, layer);
   }

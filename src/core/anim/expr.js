@@ -11,11 +11,15 @@
 //         noise(x) — 부드러운 0~1 값(같은 x 면 같은 값)
 //         wiggle(빈도, 크기) — value 를 중심으로 초당 '빈도'번 부드럽게 흔들림
 //         loop(주기초) — time 을 주기로 되감은 값(0~주기)
+//         loopOut() · loopOut("pingpong") — 마지막 키 뒤에서 처음~마지막 키 움직임을 되풀이(R44)
+//         loopIn() · loopIn("pingpong")   — 첫 키 앞에서 되풀이(R44)
+//         valueAt(초) — 이 값의 키프레임 값을 다른 시각에서 읽기(R44, 식은 적용 안 함)
 //   결정론: 결과는 (문서, 레이어, 속성, 프레임)만으로 정해진다. 난수 씨앗 = 레이어 id + 속성 경로.
 //
 //   compileExpr(src) → { run(env) → 숫자, error: null | '한국어 문장' }  (같은 src 는 캐시)
 //   runExpr(prop, value, ctx) → 숫자 — 식이 꺼져 있거나 틀리면 value 그대로
-//   ctx = { doc, layerId, path, f, motions?, resolveLayer?(이름) → { x, y, scale, rotation, alpha } }
+//   ctx = { doc, layerId, path, f, motions?, resolveLayer?(이름) → { x, y, scale, rotation, alpha },
+//           valueAt?(프레임) → 키프레임 값, keyRange?: [첫 키 프레임, 마지막 키 프레임] | null }
 
 const MAX_SRC = 2000;
 
@@ -140,7 +144,8 @@ const FUN1 = {
   abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign,
   sqrt: Math.sqrt, exp: Math.exp, log: Math.log,
 };
-const NAMES_FUN = new Set([...Object.keys(FUN1), 'atan2', 'min', 'max', 'pow', 'clamp', 'linear', 'ease', 'mix', 'random', 'noise', 'wiggle', 'loop', 'layer']);
+const NAMES_FUN = new Set([...Object.keys(FUN1), 'atan2', 'min', 'max', 'pow', 'clamp', 'linear', 'ease', 'mix', 'random', 'noise', 'wiggle', 'loop', 'layer', 'loopOut', 'loopIn', 'valueAt']);
+const LOOP_TYPES = ['cycle', 'pingpong'];
 const NAMES_VAR = new Set(['time', 'frame', 'fps', 'duration', 'frameCount', 'value', 'index', 'width', 'height', 'PI', 'E']);
 export const EXPR_LAYER_PROPS = ['x', 'y', 'scale', 'rotation', 'alpha'];
 
@@ -168,10 +173,12 @@ function _check(node) {
     case 'call': {
       if (!NAMES_FUN.has(node.name)) throw new Error(`알 수 없는 함수입니다: ${node.name}`);
       const n = node.args.length;
-      const need = { atan2: [2, 2], pow: [2, 2], clamp: [3, 3], linear: [5, 5], ease: [5, 5], mix: [3, 3], random: [0, 2], noise: [1, 1], wiggle: [2, 2], loop: [1, 1], layer: [1, 1], min: [1, 99], max: [1, 99] }[node.name] ?? [1, 1];
+      const need = { atan2: [2, 2], pow: [2, 2], clamp: [3, 3], linear: [5, 5], ease: [5, 5], mix: [3, 3], random: [0, 2], noise: [1, 1], wiggle: [2, 2], loop: [1, 1], layer: [1, 1], min: [1, 99], max: [1, 99], loopOut: [0, 1], loopIn: [0, 1], valueAt: [1, 1] }[node.name] ?? [1, 1];
       if (n < need[0] || n > need[1]) throw new Error(`${node.name} 에 넣는 값 개수가 맞지 않습니다`);
       if (node.name === 'layer') {
         if (node.args[0].k !== 'str') throw new Error('layer 안에는 "레이어 이름"을 따옴표로 넣습니다');
+      } else if (node.name === 'loopOut' || node.name === 'loopIn') {
+        if (n && (node.args[0].k !== 'str' || !LOOP_TYPES.includes(node.args[0].v))) throw new Error(`${node.name} 안에는 "cycle" 이나 "pingpong" 만 넣습니다`);
       } else for (const a of node.args) _check(a);
       return;
     }
@@ -207,6 +214,7 @@ function _eval(node, env) {
     case 'call': {
       const nm = node.name;
       if (FUN1[nm]) return FUN1[nm](_eval(node.args[0], env));
+      if (nm === 'loopOut' || nm === 'loopIn') return _loop(env, nm === 'loopOut', node.args[0]?.v ?? 'cycle');
       const A = node.args.map((a) => _eval(a, env));
       const v = env.vars;
       switch (nm) {
@@ -232,11 +240,26 @@ function _eval(node, env) {
           return v.value + n * A[1];
         }
         case 'loop': { const p = A[0]; if (!(p > 0)) return v.time; return ((v.time % p) + p) % p; }
+        case 'valueAt': return env.valueAt ? env.valueAt(A[0] * v.fps) : v.value;
       }
       return NaN;
     }
   }
   return NaN;
+}
+
+// 키 반복: 첫 키 f0 ~ 마지막 키 f1 구간을 되풀이한 프레임에서 키프레임 값을 읽는다.
+//   loopOut: f > f1 일 때만, loopIn: f < f0 일 때만(그 밖은 value 그대로). 키가 2개 미만이면 value.
+function _loop(env, out, type) {
+  const v = env.vars;
+  const r = env.keyRange;
+  if (!r || !env.valueAt || !(r[1] > r[0])) return v.value;
+  const [f0, f1] = r, f = v.frame, span = f1 - f0;
+  if (out ? f <= f1 : f >= f0) return v.value;
+  const d = f - f0;                                 // 첫 키 기준(앞뒤 모두 같은 주기로)
+  let m = ((d % span) + span) % span;
+  if (type === 'pingpong' && Math.abs(Math.floor(d / span)) % 2 === 1) m = span - m;
+  return env.valueAt(f0 + m);
 }
 
 const _cache = new Map();
@@ -266,7 +289,7 @@ const _stack = new Set();
 
 // 실행 중 오류(없는 레이어 이름·서로 참조·숫자가 아닌 결과). UI 가 보여 줄 수 있게 마지막 오류를 기억한다.
 const _runErrors = new Map();   // key(layerId|path) → 문장
-export function lastExprError(layerId, path) { return _runErrors.get(`${layerId}|${path}`) ?? null; }
+export function lastExprError(layerId, path) { return _runErrors.get(`${layerId ?? ''}|${path}`) ?? null; }
 
 export function runExpr(prop, value, ctx) {
   if (!hasExpr(prop) || !ctx?.doc) return value;
@@ -288,6 +311,8 @@ export function runExpr(prop, value, ctx) {
       index: Math.max(1, order.indexOf(ctx.layerId) + 1),
       width: meta.width ?? 0, height: meta.height ?? 0, PI: Math.PI, E: Math.E,
     },
+    valueAt: ctx.valueAt ?? null,
+    keyRange: ctx.keyRange ?? null,
     layer: (name) => {
       const tr = ctx.resolveLayer?.(name);
       if (!tr) throw new Error(`"${name}" 이름의 레이어가 없습니다`);
@@ -320,4 +345,29 @@ export function findLayerByName(doc, name) {
   for (let i = order.length - 1; i >= 0; i--) { const l = doc.layers[order[i]]; if (l && l.name === name) return l; }
   for (const id of Object.keys(doc?.layers ?? {})) { const l = doc.layers[id]; if (l && l.name === name) return l; }
   return null;
+}
+
+// ── R44: 문서 안 식 모으기·이름 바꾸기 ──────────────────────────────
+// 레이어 안 식이 있는 값 목록: [{ path, expr }]  (변형·효과 파라미터·쌓은 효과 파라미터)
+export function listExprs(layer) {
+  const out = [];
+  if (!layer) return out;
+  const tr = layer.transform ?? {};
+  for (const k of Object.keys(tr)) if (tr[k]?.expr?.src) out.push({ path: `transform.${k}`, expr: tr[k].expr });
+  const pa = layer.paramAnim ?? {};
+  for (const k of Object.keys(pa)) if (pa[k]?.expr?.src) out.push({ path: `paramAnim.${k}`, expr: pa[k].expr });
+  for (const fxId of Object.keys(layer.fx ?? {})) {
+    const fpa = layer.fx[fxId]?.paramAnim ?? {};
+    for (const k of Object.keys(fpa)) if (fpa[k]?.expr?.src) out.push({ path: `fx.${fxId}.paramAnim.${k}`, expr: fpa[k].expr });
+  }
+  return out;
+}
+
+// 식 글에서 layer("옛 이름") 을 layer("새 이름") 으로. 바뀐 게 없으면 원래 글 그대로.
+//   새 이름에 " 가 있으면 ' 로 감싸고, 둘 다 있으면 바꾸지 않는다(이 계산기는 따옴표 안 따옴표를 못 읽음).
+export function renameLayerInSrc(src, oldName, newName) {
+  if (typeof src !== 'string' || oldName === newName) return src;
+  const q = !newName.includes('"') ? '"' : !newName.includes("'") ? "'" : null;
+  if (!q) return src;
+  return src.replace(/layer\s*\(\s*(["'])(.*?)\1\s*\)/g, (m, _qq, name) => (name === oldName ? `layer(${q}${newName}${q})` : m));
 }

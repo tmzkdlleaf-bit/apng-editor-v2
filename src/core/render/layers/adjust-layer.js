@@ -47,7 +47,7 @@ export function renderAdjustLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
   if (hasFx) {
     sc.setTransform(1, 0, 0, 1, 0, 0);
     runFxStack(snap, {
-      f, frameCount, pool, effects, renderScale,
+      f, frameCount, pool, effects, renderScale, doc: rctx.doc,
       k: renderScale, dW: rawDocWidth ?? Math.round(width / renderScale), dH: rawDocHeight ?? Math.round(height / renderScale), pad: 0,
     }, layer);
   }

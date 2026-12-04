@@ -417,3 +417,15 @@
   opacity: 0.35;
   cursor: default;
 }
+
+/* R44: 켜진 식이 있는 레이어 표시 */
+.tl-expr-badge {
+  flex-shrink: 0;
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--accline);
+  border-radius: var(--r-1);
+  color: var(--acctext);
+  font-size: var(--fs-1);
+  line-height: 14px;
+}
