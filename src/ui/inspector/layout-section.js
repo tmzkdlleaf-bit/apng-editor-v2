@@ -9,8 +9,11 @@ import { evalProp } from '../../core/anim/prop.js';
 import { evalPosition, isCurvedPath } from '../../core/anim/position.js';
 import { makeSectionShell } from './section-shell.js';
 import { iconMarkup } from '../icons.js';
+import { createExprButton, createExprPanel, exprState } from '../controls/expr-editor.js';
+import { hasExpr, runExpr } from '../../core/anim/expr.js';
+import { exprCtx } from '../../core/anim/evaluate.js';
 
-// 곡선 경로를 아는 현재값(transform.x/y 는 evalPosition, 나머지는 evalProp).
+// 곡선 경로를 아는 현재값(transform.x/y 는 evalPosition, 나머지는 evalProp). 키프레임 값(식 적용 전).
 function _evalAt(layer, path, f, def) {
   if (layer && (path === 'transform.x' || path === 'transform.y')) {
     const p = evalPosition(layer.transform, f);
@@ -19,6 +22,12 @@ function _evalAt(layer, path, f, def) {
   const parts = path.split('.'); let cur = layer;
   for (const k of parts) cur = cur?.[k];
   return cur ? evalProp(cur, f) : def;
+}
+// R43: 화면에 보이는 값 — 식이 켜져 있으면 식으로 계산한 값.
+function _shownAt(doc, layer, path, f, def) {
+  const v = _evalAt(layer, path, f, def);
+  const prop = layer ? _getProp(layer, path) : null;
+  return hasExpr(prop) ? runExpr(prop, v, exprCtx(doc, layer.id, path, f, null)) : v;
 }
 
 // mul = 표시 배수(저장은 raw). 배율·투명도는 0–100%로 보이되 저장은 0–1(마이그레이션 없음).
@@ -52,6 +61,10 @@ export function createLayoutSection(store, editorState) {
 
   const fields   = {};
   const diamonds = {};
+  const exprBtns = {};
+  // R43: 식 입력 칸(한 번에 한 값). 레이어 하나를 골랐을 때만 연다.
+  const exprPanel = createExprPanel(store, editorState);
+  exprPanel.onChange = () => _refresh();
   let _batchActive = false;
   let _origVals = null; // 드래그 중 각 레이어 시작값
 
@@ -90,6 +103,17 @@ export function createLayoutSection(store, editorState) {
     const kt = createKeyToggle({ onDiamond: () => _toggleKey(pd.path) });
     fieldObj.el.appendChild(kt.el);
     diamonds[pd.path] = kt;
+
+    const eb = createExprButton({ label: pd.label, onClick: () => _toggleExpr(pd) });
+    kt.el.appendChild(eb.el);   // 마름모와 같은 칸에(줄이 밀리지 않게)
+    exprBtns[pd.path] = eb;
+  }
+
+  function _toggleExpr(pd) {
+    const id = _singleId(); if (!id) return;
+    const cur = exprPanel.current();
+    if (cur && cur.id === id && cur.path === pd.path) exprPanel.close();
+    else exprPanel.open({ id, path: pd.path, label: pd.label });
   }
 
   // 크기 행: 배율 + 사슬 토글
@@ -109,7 +133,7 @@ export function createLayoutSection(store, editorState) {
   rowWH.append(fields['transform.scaleX'].el, fields['transform.scaleY'].el);
   row2.append(fields['transform.rotation'].el);
   row3.append(fields['transform.alpha'].el);
-  body.append(row1, rowScale, rowWH, row2, row3);
+  body.append(row1, rowScale, rowWH, row2, row3, exprPanel.el);
   _syncChain();
 
   // ── 경로(R18-3) — 위치 키가 있을 때 단일 선택에서 보인다 ─────────────────
@@ -287,12 +311,19 @@ export function createLayoutSection(store, editorState) {
     _refreshFollowBlur();
     const es  = editorState.get();
     const ids = es.selection;
-    if (!ids.length) return;
+    if (!ids.length) { if (exprPanel.current()) exprPanel.close(); return; }
     const doc = store.get();
     const f   = es.f;
 
+    const cur = exprPanel.current();
+    if (cur && (ids.length !== 1 || cur.id !== ids[0])) exprPanel.close();
+    else exprPanel.refresh();
     for (const pd of _PROPS) {
-      const vals = ids.map(id => _evalAt(doc.layers[id], pd.path, f, pd.def / (pd.mul ?? 1)));
+      const vals = ids.map(id => _shownAt(doc, doc.layers[id], pd.path, f, pd.def / (pd.mul ?? 1)));
+      const st = ids.length === 1 ? exprState(doc.layers[ids[0]], pd.path) : { has: false, on: false, error: false };
+      const open = !!(exprPanel.current() && exprPanel.current().path === pd.path);
+      exprBtns[pd.path].update({ ...st, open, disabled: ids.length !== 1 });
+      fields[pd.path].el.classList.toggle('has-expr', st.on);
       const mul = pd.mul ?? 1;
       const allEqual = vals.every(v => Math.abs(v - vals[0]) < 1e-6);
       if (allEqual) fields[pd.path].setValue(vals[0] * mul);

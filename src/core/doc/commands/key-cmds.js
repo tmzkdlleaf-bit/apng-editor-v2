@@ -4,6 +4,25 @@ import { newId } from '../schema.js';
 import { _pa, _get } from '../patch.js';
 
 export const keyCommands = {
+  // R43: 익스프레션 켜기·끄기·바꾸기. { id(레이어, 카메라면 null), path, expr: { on, src } | null(지우기) }
+  //   효과 파라미터(paramAnim.key)에 아직 Prop 이 없으면 빈 키 목록으로 만든다.
+  setExpr(doc, cmd, patches) {
+    const { id, path: dotPath, expr } = cmd;
+    const base = id == null ? [] : ['layers', id];
+    if (id != null && !doc.layers[id]) return;
+    if (id == null && !dotPath.startsWith('camera.')) return;
+    const propPath = [...base, ...dotPath.split('.')];
+    const prop = _get(doc, propPath);
+    const clean = expr ? { on: !!expr.on, src: String(expr.src ?? '').slice(0, 2000) } : null;
+    if (!prop) {
+      if (!clean || id == null || !dotPath.startsWith('paramAnim.')) return;
+      _pa(doc, patches, propPath, { keys: [], expr: clean });
+      return;
+    }
+    if (!clean) { if ('expr' in prop) { const { expr: _e, ...rest } = prop; void _e; _pa(doc, patches, propPath, rest); } return; }
+    _pa(doc, patches, [...propPath, 'expr'], clean);
+  },
+
   setProp(doc, cmd, patches) {
     // ease 는 명시됐을 때만 바꾼다(기본값 강제 금지). 기존 키 값만 바꾸면 이징·베지어 유지.
     const { id, path: dotPath, value, f, ease } = cmd;

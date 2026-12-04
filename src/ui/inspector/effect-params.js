@@ -14,6 +14,8 @@ import { createColorField } from '../controls/color-field.js';
 import { createDropdown } from '../controls/dropdown.js';
 import { createKeyToggle } from '../controls/key-toggle.js';
 import { evalProp } from '../../core/anim/prop.js';
+import { createExprButton, createExprPanel, exprState } from '../controls/expr-editor.js';
+import { evalEffectParams } from '../../core/anim/params.js';
 
 export function createEffectParams(store, editorState, { effectDef, targets }) {
   const el = document.createElement('div');
@@ -21,6 +23,11 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
   const controls = [];
   const keyToggles = {}; // key -> { kt, pd, sync }
   let dragging = false;
+  // R43: 숫자 파라미터 식 — 효과 레이어 자신(쌓은 효과 아님)·하나 선택일 때만.
+  const exprBtns = {};   // key -> { eb, pd }
+  const exprPanel = createExprPanel(store, editorState);
+  exprPanel.onChange = () => refresh();
+  const _exprTarget = () => { const l = targets(); return l.length === 1 && !l[0].fxId ? l[0] : null; };
 
   const _holder = (t) => { const l = store.get().layers[t.id]; return t.fxId ? l?.fx?.[t.fxId] : l; };
   const _animPath = (t, key) => (t.fxId ? `fx.${t.fxId}.paramAnim.${key}` : `paramAnim.${key}`);
@@ -209,6 +216,16 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
     controls.push(sf);
     const row = document.createElement('div'); row.className = 'prop-row'; row.appendChild(sf.el);
     _registerKeyToggle(pd, row, (v) => sf.setValue(v));
+    if (_exprTarget()) {
+      const eb = createExprButton({ label: pd.label, onClick: () => {
+        const t = _exprTarget(); if (!t) return;
+        const path = `paramAnim.${pd.key}`, cur = exprPanel.current();
+        if (cur && cur.id === t.id && cur.path === path) exprPanel.close();
+        else exprPanel.open({ id: t.id, path, label: pd.label });
+      } });
+      row.appendChild(eb.el);
+      exprBtns[pd.key] = { eb, pd, row };
+    }
     return row;
   }
 
@@ -225,6 +242,7 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
     advHead.addEventListener('click', () => { advBody.hidden = !advBody.hidden; advHead.setAttribute('aria-expanded', advBody.hidden ? 'false' : 'true'); });
     el.append(advHead, advBody);
   }
+  el.appendChild(exprPanel.el);
 
   function refresh() {
     const list = targets();
@@ -244,6 +262,20 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
       if (anyKeys) diamond = (atF.length && atF.every(Boolean)) ? 'on' : 'other';
       kt.update({ clock, diamond, hasKeys: anyKeys });
       if (!dragging && list.length === 1) sync?.(_curVal(list[0], pd, f));
+    }
+    // R43: 식 단추·칸. 식이 켜진 값은 계산한 값을 보인다.
+    const t = _exprTarget();
+    const l = t ? store.get().layers[t.id] : null;
+    if (exprPanel.current() && (!l || exprPanel.current().id !== l.id)) exprPanel.close();
+    else exprPanel.refresh();
+    const shown = l && Object.keys(exprBtns).length ? evalEffectParams(l, effectDef, f, store.get()) : null;
+    for (const k of Object.keys(exprBtns)) {
+      const { eb, pd, row } = exprBtns[k];
+      const st = l ? exprState(l, `paramAnim.${k}`) : { has: false, on: false, error: false };
+      const cur = exprPanel.current();
+      eb.update({ ...st, open: !!(cur && cur.path === `paramAnim.${k}`), disabled: !l });
+      row.classList.toggle('has-expr', st.on);
+      if (st.on && shown && !dragging) keyToggles[k]?.sync?.(shown[k]);
     }
   }
 

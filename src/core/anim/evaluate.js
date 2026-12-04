@@ -1,6 +1,7 @@
 import { evalProp } from './prop.js';
 import { evalPosition } from './position.js';
 import { evalClips } from './clip.js';
+import { hasExpr, runExpr, findLayerByName } from './expr.js';
 
 // 레이어 자신의 변환값만 반환. 부모→자식 행렬 합성은 P4 렌더에서 처리.
 // opts: evalClips에 그대로 전달 (seamProbe 등).
@@ -40,6 +41,9 @@ export function evalTransform(doc, layerId, f, motions, opts = {}) {
     alpha:    evalProp(transform.alpha,    f),
   };
 
+  // R43: 익스프레션 — 식이 켜진 값만 다시 계산(value = 위 키프레임 값). 식이 없으면 이 블록은 아무것도 안 바꾼다.
+  _applyExprs(doc, layerId, transform, base, f, motions);
+
   const clips = evalClips(layer, f, ctx, opts);
 
   const out = {
@@ -60,11 +64,35 @@ export function evalTransform(doc, layerId, f, motions, opts = {}) {
   return out;
 }
 
+const _EXPR_KEYS = ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'alpha'];
+function _applyExprs(doc, layerId, transform, base, f, motions) {
+  for (const k of _EXPR_KEYS) {
+    const prop = transform[k];
+    if (!hasExpr(prop)) continue;
+    base[k] = runExpr(prop, base[k], exprCtx(doc, layerId, `transform.${k}`, f, motions));
+  }
+}
+
+// 식 계산에 넘기는 맥락: layer("이름") 은 그 레이어의 자기 변형(그룹·따라가기 제외, 모션 포함)을 같은 프레임에서 읽는다.
+export function exprCtx(doc, layerId, path, f, motions) {
+  return {
+    doc, layerId, path, f, motions,
+    resolveLayer: (name) => {
+      const t = findLayerByName(doc, name);
+      if (!t) return null;
+      const tr = evalTransform(doc, t.id, f, motions);
+      return { x: tr.x, y: tr.y, scale: tr.scale, rotation: tr.rotation, alpha: tr.alpha };
+    },
+  };
+}
+
 export function evalCamera(doc, f) {
   const { camera } = doc;
-  return {
+  const out = {
     x:    evalProp(camera.x,    f),
     y:    evalProp(camera.y,    f),
     zoom: evalProp(camera.zoom, f),
   };
+  for (const k of ['x', 'y', 'zoom']) if (hasExpr(camera[k])) out[k] = runExpr(camera[k], out[k], exprCtx(doc, null, `camera.${k}`, f, null));
+  return out;
 }

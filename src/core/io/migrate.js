@@ -4,7 +4,7 @@ import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 
-export const CURRENT_VERSION = 11;
+export const CURRENT_VERSION = 12;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -120,6 +120,10 @@ const MIGRATIONS = {
   // v10 → v11 (R37): 장면 표시(doc.markers)·소리 박자(layer.audio.beat) 추가. 둘 다 그림에 닿지 않는다(픽셀 동일).
   //   예전 문서에 빈 markers 를 채운다. beat 는 없으면 normalize 가 null 로 채운다.
   10: (doc) => ({ ...doc, version: 11, markers: Array.isArray(doc.markers) ? doc.markers : [] }),
+
+  // v11 → v12 (R43): 움직일 수 있는 값에 익스프레션(prop.expr = { on, src }) 추가. 예전 문서에는 식이 없고,
+  //   식이 없으면 값 계산이 예전과 같다(픽셀 동일). 올림만.
+  11: (doc) => ({ ...doc, version: 12 }),
 };
 
 export function migrate(doc) {
@@ -155,9 +159,17 @@ function _num(v, def, lo, hi) {
 }
 // 이미 { value } / { keys } 꼴이면 그대로, 아니면 숫자/기본값으로 감싼다.
 function _prop(p, def) {
-  if (p && typeof p === 'object' && ('value' in p || 'keys' in p)) return p;
+  if (p && typeof p === 'object' && ('value' in p || 'keys' in p)) return _exprClean(p);
   const n = Number(p);
   return { value: Number.isFinite(n) ? n : def };
+}
+
+// R43: 익스프레션 모양 다듬기 — { on: 참거짓, src: 글(2000자까지) } 만 남긴다. 모양이 틀리면 뺀다.
+function _exprClean(p) {
+  if (!('expr' in p)) return p;
+  const e = p.expr;
+  if (!e || typeof e !== 'object' || typeof e.src !== 'string') { const { expr, ...rest } = p; void expr; return rest; }
+  return { ...p, expr: { on: !!e.on, src: e.src.slice(0, 2000) } };
 }
 
 export function normalizeDoc(doc) {

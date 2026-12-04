@@ -87,7 +87,7 @@ export function renderEffectLayer(outputCtx, layer, worldTr, totalAlpha, rctx) {
 
   // R42: GPU 카메라 후처리 — GPU 프레임에 바로 얹을 수 있는 효과 레이어면(화면 전체·가리기 없음·보통 섞기·정수 위치,
   //   효과가 '카메라만으로 그림'을 선언) 카메라 후처리 재료를 GPU 로 넘기고, 아래 CPU 얹기 대신 GPU 에서 겹친다.
-  const params = evalEffectParams(layer, effect, f);
+  const params = evalEffectParams(layer, effect, f, rctx.doc);
   let gpuCam = null;
   const camOk = rctx.gpuEffect && outputCtx === rctx.mainCtx && scope === 'full'
     && !hasActiveMasks(layer) && !layer.mask && (!layer.blend || layer.blend === 'normal')

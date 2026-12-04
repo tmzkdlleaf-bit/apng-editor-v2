@@ -573,3 +573,63 @@
 
 /* R36 소리 섹션 버튼 줄 */
 .audio-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+
+/* 익스프레션(R43): 값 옆 "식" 단추 + 식 입력 칸 */
+.expr-btn {
+  flex-shrink: 0;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 var(--sp-1);
+  margin-left: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--faint);
+  font-size: var(--fs-1);
+  line-height: 1;
+  cursor: pointer;
+}
+.expr-btn:hover { background: var(--btn); color: var(--text); }
+.expr-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.expr-btn:disabled { opacity: 0.35; cursor: default; }
+.expr-btn:disabled:hover { background: transparent; color: var(--faint); }
+.expr-btn.is-on    { color: var(--acctext); border-color: var(--accline); }
+.expr-btn.is-off   { color: var(--dim); border-color: var(--line); }
+.expr-btn.is-error { color: var(--danger); border-color: var(--danger); }
+.expr-btn.is-open  { background: var(--toolon); }
+.has-expr .num-input,
+.has-expr input { color: var(--acctext); }
+
+.expr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--accline);
+  border-radius: var(--r-2);
+  background: var(--input);
+}
+.expr-panel[hidden] { display: none; }
+.expr-head { display: flex; align-items: center; gap: var(--sp-2); }
+.expr-title { flex: 1; color: var(--text); font-size: var(--fs-1); font-weight: 600; }
+.expr-on { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text2); font-size: var(--fs-1); }
+.expr-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 52px;
+  padding: var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+.expr-input:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.expr-status { color: var(--dim); font-size: var(--fs-1); word-break: keep-all; overflow-wrap: anywhere; }
+.expr-status.is-error { color: var(--danger); }
+.expr-examples { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.expr-foot { display: flex; align-items: center; gap: var(--sp-2); }
+.expr-help { flex: 1; color: var(--faint); font-size: var(--fs-1); word-break: keep-all; overflow-wrap: anywhere; }
