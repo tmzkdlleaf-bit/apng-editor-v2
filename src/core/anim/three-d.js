@@ -96,6 +96,9 @@ export function isDefaultView(view, doc) {
 }
 
 // 판 위 점 q 의 3D 좌표 성분(q 에 대한 1차식 계수). P = 판 기준점(문서), t3 = { z, rx, ry }(도).
+// R49: 판의 1차식(세계 좌표 = X·(qx, qy, 1) …) — 조명·그림자 계산용
+export function planeLin(P, t3) { return _lin(P, t3); }
+
 function _lin(P, t3) {
   // R47: 부모(3D 그룹·따라가는 3D 대상)를 합친 일반 아핀 { aff: { M, t } } — X3 = M·(qx, qy, 0) + t
   if (t3.aff) {

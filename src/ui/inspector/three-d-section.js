@@ -8,6 +8,7 @@ import { buildPropCmd } from '../canvas/edit-prop.js';
 import { evalProp } from '../../core/anim/prop.js';
 import { getProp } from '../../core/anim/props.js';
 import { THREE_D_TYPES } from '../../core/anim/three-d.js';
+import { materialOf } from '../../core/anim/lights.js';
 import { createExprButton, createExprPanel, exprState } from '../controls/expr-editor.js';
 import { hasExpr, runExpr } from '../../core/anim/expr.js';
 import { exprCtx } from '../../core/anim/evaluate.js';
@@ -76,6 +77,21 @@ export function createThreeDSection(store, editorState) {
     store.apply({ type: 'set3D', ids, on: sw.checked });
   });
 
+  // R49: 재질 — 빛 받기 · 그림자 드리우기 · 그림자 받기(그룹 빼고, 3D 가 켜졌을 때)
+  const matWrap = document.createElement('div'); matWrap.className = 'three-d-material';
+  const MATS = [['lit', '빛 받기'], ['cast', '그림자 드리우기'], ['accept', '그림자 받기']];
+  const matBoxes = {};
+  for (const [key, label] of MATS) {
+    const lab = document.createElement('label'); lab.className = 'prop-row three-d-switch';
+    const box = document.createElement('input'); box.type = 'checkbox'; box.dataset.mat = key;
+    const t = document.createElement('span'); t.textContent = label;
+    lab.append(box, t);
+    matWrap.appendChild(lab);
+    box.addEventListener('change', () => store.apply({ type: 'setMaterial', ids: _ids().filter((id) => store.get().layers[id]?.type !== 'group'), key, value: box.checked }));
+    matBoxes[key] = box;
+  }
+  body.appendChild(matWrap);
+
   function _toggleKey(path) {
     const es = editorState.get(); const doc = store.get();
     const ids = _ids(); if (!ids.length) return;
@@ -108,6 +124,13 @@ export function createThreeDSection(store, editorState) {
     fieldsWrap.style.display = allOn ? '' : 'none';
     const cur = exprPanel.current();
     if (cur && (ids.length !== 1 || cur.id !== ids[0] || !allOn)) exprPanel.close(); else exprPanel.refresh();
+    const leafIds = ids.filter((id) => doc.layers[id].type !== 'group');
+    matWrap.style.display = (allOn && leafIds.length) ? '' : 'none';
+    for (const [key] of MATS) {
+      const vs = leafIds.map((id) => materialOf(doc.layers[id])[key]);
+      matBoxes[key].checked = vs.length > 0 && vs.every(Boolean);
+      matBoxes[key].indeterminate = vs.some(Boolean) && !vs.every(Boolean);
+    }
     if (!allOn) return;
     for (const pd of PROPS) {
       const vals = ids.map((id) => {

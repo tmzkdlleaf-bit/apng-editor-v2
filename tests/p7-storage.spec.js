@@ -223,7 +223,7 @@ test.describe('P7 — 저장', () => {
       return { okVersion: ok.version, CURRENT_VERSION, threwFuture, threwNoVer };
     });
     expect(r.okVersion).toBe(r.CURRENT_VERSION);
-    expect(r.CURRENT_VERSION).toBe(15); // R22b: v9, R36: 소리 레이어 v10, R37: 박자·표시 v11, R43: 익스프레션 v12, R45: 3D v13, R46: 3D 카메라 v14, R47: 3D 공간 v15
+    expect(r.CURRENT_VERSION).toBe(16); // R22b: v9, R36: 소리 레이어 v10, R37: 박자·표시 v11, R43: 익스프레션 v12, R45: 3D v13, R46: 3D 카메라 v14, R47: 3D 공간 v15, R49: 조명 v16
     expect(r.threwFuture).toBe(true);
     expect(r.threwNoVer).toBe(true);
   });

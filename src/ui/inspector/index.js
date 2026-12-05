@@ -13,6 +13,7 @@ import { createAudioSection } from './audio-section.js';
 import { createGroupSection } from './group-section.js';
 import { createCameraSection } from './camera-section.js';
 import { createCamera3DSection } from './camera3d-section.js';
+import { createLightsSection } from './lights-section.js';
 import { createThreeDSection } from './three-d-section.js';
 import { createInstanceSection } from './instance-section.js';
 import { createMotionSection } from './motion-section.js';
@@ -64,14 +65,15 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
   const exit       = createExitSection(store, editorState);          // 흩어지며 퇴장(F1)
   const camera     = createCameraSection(store, editorState);        // 카메라 자리(F1-9)
   const camera3d   = createCamera3DSection(store, editorState);      // 3D 카메라(R46)
+  const lights     = createLightsSection(store, editorState);        // 3D 조명(R49)
   const align      = createAlignSection(store, editorState);         // 정렬
   const audio      = createAudioSection(store, editorState);         // 소리(R36)
 
-  const sections = [layout, threeD, motion, appearance, shape, text, anim, audio, group, instance, adjust, tint, matte, masks, outline, exit, camera, camera3d, align];
+  const sections = [layout, threeD, motion, appearance, shape, text, anim, audio, group, instance, adjust, tint, matte, masks, outline, exit, camera, camera3d, lights, align];
   // 스스로 display 를 관리하는 섹션 — 인스펙터의 블랭킷 토글이 전혀 건드리지 않는다
   // (레이어 타입/카메라 키 유무에 따라 각자 숨김/표시).
   // 효과(effect)·효과 쌓기(fxStack)는 R23b 에서 "효과 컨트롤" 탭으로 옮겼다.
-  const selfManaged = new Set([threeD, audio, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera, camera3d]);
+  const selfManaged = new Set([threeD, audio, shape, text, anim, group, instance, adjust, tint, matte, masks, outline, exit, camera, camera3d, lights]);
   for (const s of sections) scrollEl.appendChild(s.el);
   scrollEl.appendChild(emptyEl);
 
@@ -90,7 +92,7 @@ export function initInspector(containerEl, store, editorState, getStageDeps = nu
     }
 
     // "레이어를 선택하세요" 안내: 선택이 없고 카메라 섹션도 안 보일 때만.
-    const camVisible = camera.el.style.display !== 'none' || camera3d.el.style.display !== 'none';
+    const camVisible = camera.el.style.display !== 'none' || camera3d.el.style.display !== 'none' || lights.el.style.display !== 'none';
     emptyEl.style.display = (!show && !camVisible) ? 'block' : 'none';
 
     if (!show) {

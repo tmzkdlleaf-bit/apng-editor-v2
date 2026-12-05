@@ -142,8 +142,8 @@ test.describe('R45 3D 레이어', () => {
     expect(r.made).toEqual({ on: true, z: { value: 0, keys: [] }, rx: { value: 0, keys: [] }, ry: { value: 0, keys: [] }, group: true });   // R47: 그룹도 3D 를 켤 수 있다
     expect(r.offKeeps).toBe(25);
     expect(r.back).toEqual({ on: true, ry: 25 });
-    expect(r.ver).toBe(15);
-    expect(r.cur).toBe(15);
+    expect(r.ver).toBe(16);
+    expect(r.cur).toBe(16);
     expect(r.upRy).toBe(25);
     expect(r.undone).toBe(false);
   });
@@ -157,7 +157,7 @@ test.describe('R45 3D 레이어', () => {
     const id = await page.evaluate(() => { const st = window.__store.get(); const id = st.order.find((k) => st.layers[k].type === 'image'); window.__editorState.set({ selection: [id], f: 0 }); return id; });
     const sec = page.locator('.inspector-section', { has: page.locator('.inspector-section-title', { hasText: /^3D$/ }) });
     await expect(sec).toBeVisible();
-    await sec.locator('.three-d-switch input').check();
+    await sec.locator('.three-d-switch', { hasText: '3D 레이어' }).locator('input').check();   // R49: 재질 스위치와 구별
     expect(await page.evaluate((i) => window.__store.get().layers[i].threeD, id)).toBe(true);
     const yField = sec.locator('.num-field', { hasText: 'Y 회전' }).locator('input');
     await yField.fill('40');

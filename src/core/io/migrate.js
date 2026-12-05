@@ -4,8 +4,9 @@ import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 import { FOCAL_K, DEFAULT_FOV, CAM3D_KEYS } from '../anim/three-d.js';
+import { LIGHT_KINDS, LIGHT_PROPS, lightDefaults } from '../anim/lights.js';
 
-export const CURRENT_VERSION = 15;
+export const CURRENT_VERSION = 16;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -140,6 +141,9 @@ const MIGRATIONS = {
     const c3 = doc.camera3d ?? { on: false };
     return { ...doc, version: 15, camera3d: { ...c3, space3d: c3.space3d ?? !has3D } };
   },
+
+  // v15 → v16 (R49): 3D 조명(doc.lights3d)·3D 레이어 재질(layer.material). 예전 문서는 조명 없음 = 예전 그대로.
+  15: (doc) => ({ ...doc, version: 16, lights3d: Array.isArray(doc.lights3d) ? doc.lights3d : [] }),
 };
 
 export function migrate(doc) {
@@ -215,6 +219,23 @@ export function normalizeDoc(doc) {
     for (const k of CAM3D_KEYS) if (c3[k] != null || ncam3.on) ncam3[k] = _prop(c3[k], def[k]);
   }
 
+  // R49: 조명 — 종류가 맞는 것만, 움직일 수 있는 값은 { value, keys } 로, id 는 겹치지 않게.
+  const lights3d = [];
+  {
+    const ids = new Set();
+    for (const L of (Array.isArray(doc.lights3d) ? doc.lights3d : [])) {
+      if (!L || typeof L !== 'object' || !LIGHT_KINDS.includes(L.kind)) continue;
+      let id = typeof L.id === 'string' && L.id ? L.id : `light_${lights3d.length + 1}`;
+      while (ids.has(id)) id += '_';
+      ids.add(id);
+      const def = lightDefaults({ meta: nmeta }, L.kind);
+      const n = { id, name: typeof L.name === 'string' ? L.name : '', kind: L.kind,
+        color: /^#[0-9a-fA-F]{6}$/.test(L.color ?? '') ? L.color : '#ffffff', on: L.on !== false, cast: !!L.cast };
+      for (const k of LIGHT_PROPS) n[k] = _prop(L[k], def[k]);
+      lights3d.push(n);
+    }
+  }
+
   const layersIn = (doc.layers && typeof doc.layers === 'object') ? doc.layers : {};
   const layers = {};
   for (const [id, layer] of Object.entries(layersIn)) {
@@ -227,6 +248,11 @@ export function normalizeDoc(doc) {
     for (const k of ['z', 'rotationX', 'rotationY']) if (tr[k] != null) transform[k] = _prop(tr[k], 0);
     layers[id] = { ...layer, transform };
     if ('threeD' in layer) layers[id].threeD = !!layer.threeD;
+    // R49: 재질 스위치(있을 때만) — 빛 받기·그림자 받기는 기본 켬, 그림자 드리우기는 기본 끔
+    if (layer.material && typeof layer.material === 'object') {
+      const m = layer.material;
+      layers[id].material = { lit: m.lit !== false, cast: m.cast === true, accept: m.accept !== false };
+    } else delete layers[id].material;
     // R36: 소리 레이어 설정 빈자리 채우기(깨진 파일이 재생·내보내기에서 터지지 않게).
     if (layer.type === 'audio') {
       const a = (layer.audio && typeof layer.audio === 'object') ? layer.audio : {};
@@ -259,7 +285,7 @@ export function normalizeDoc(doc) {
   const mset = new Set();
   for (const m of (Array.isArray(doc.markers) ? doc.markers : [])) { const f = Number(m?.f); if (Number.isFinite(f) && f >= 0) mset.add(Math.round(f)); }
   const markers = [...mset].sort((x, y) => x - y).map((f) => ({ f }));
-  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, camera3d: ncam3, order, layers, assets: doc.assets ?? {}, markers };
+  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, camera3d: ncam3, lights3d, order, layers, assets: doc.assets ?? {}, markers };
   const variants = normalizeVariants(doc.variants, layers);
   if (variants) out.variants = variants; else delete out.variants;
   return out;

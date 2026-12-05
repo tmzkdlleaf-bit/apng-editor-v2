@@ -637,3 +637,14 @@
 /* 3D(R45) */
 .three-d-switch { display: flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-2); cursor: pointer; }
 .three-d-hint { color: var(--faint); font-size: var(--fs-1); word-break: keep-all; }
+
+/* R49 3D 조명 */
+.light-add { display: flex; align-items: center; gap: var(--sp-2); }
+.light-add .dropdown, .light-add > :first-child { flex: 1; min-width: 0; }
+.light-hint { margin: var(--sp-1) 0 var(--sp-2); }
+.light-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.light-block { border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.light-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.light-name { font-weight: 600; }
+.three-d-material { margin-top: var(--sp-2); }
+.three-d-switch > span:not(.three-d-hint) { white-space: nowrap; }

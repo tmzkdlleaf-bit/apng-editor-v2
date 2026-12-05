@@ -164,7 +164,7 @@ test.describe('R47 3D 공간 규칙', () => {
     });
     const sec = page.locator('.inspector-section', { has: page.locator('.inspector-section-title', { hasText: /^3D$/ }) });
     await expect(sec).toBeVisible();
-    await sec.locator('.three-d-switch input').check();
+    await sec.locator('.three-d-switch', { hasText: '3D 레이어' }).locator('input').check();   // R49: 재질 스위치와 구별
     await expect(sec.locator('.three-d-hint')).toHaveText('안의 3D 레이어가 깊이와 회전을 물려받습니다');
     expect(await page.evaluate((id) => !!window.__store.get().layers[id].threeD, gid)).toBe(true);
     await page.evaluate(() => window.__editorState.set({ selection: [], cameraActive: true }));

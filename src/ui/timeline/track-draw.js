@@ -42,6 +42,10 @@ export function camKeyFrames(doc) {
   for (const k of ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov']) {
     for (const kf of (doc.camera3d?.[k]?.keys ?? [])) set.add(kf.f);
   }
+  // R49: 조명 키
+  for (const L of (doc.lights3d ?? [])) {
+    for (const k of ['intensity', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'cone', 'feather', 'dark']) for (const kf of (L[k]?.keys ?? [])) set.add(kf.f);
+  }
   return set;
 }
 

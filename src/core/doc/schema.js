@@ -143,7 +143,7 @@ export function createDoc({
 } = {}) {
   return {
     format:  'apng-editor',
-    version: 15,
+    version: 16,
     meta: {
       width, height, fps, frameCount,
       background: { type: 'transparent' },
@@ -159,6 +159,8 @@ export function createDoc({
     // R46: 3D 카메라(3D 레이어만 본다). 꺼져 있으면 기본 시점. 켤 때 setCamera3D 가 값을 채운다.
     //   R47: space3d = 3D 공간 규칙(깊이 순서·3D 부모). 새 문서는 켬, R47 전에 3D 레이어가 있던 파일은 끔.
     camera3d: { on: false, space3d: true },
+    // R49: 3D 조명 목록(비어 있으면 조명 없음 = 원래 밝기). 항목: { id, name, kind, color, on, cast, intensity·px…dark(움직일 수 있는 값) }
+    lights3d: [],
     order:  [],
     layers: {},
     assets: {},

@@ -30,7 +30,7 @@ test('S5-0-1 — v1 문서 → migrate v2, 렌더 픽셀 동일', async ({ page 
     const a = render(v1);
     const v2 = migrate(JSON.parse(JSON.stringify(v1)));
     const b = render(v2);
-    if (v2.version !== 15) return false; // R22b: 9 → R36: 10 → R37: 박자·표시 11 → R43: 익스프레션 12 → R45: 3D 13 → R46: 3D 카메라 14 → R47: 3D 공간 15
+    if (v2.version !== 16) return false; // R22b: 9 → R36: 10 → R37: 박자·표시 11 → R43: 익스프레션 12 → R45: 3D 13 → R46: 3D 카메라 14 → R47: 3D 공간 15 → R49: 조명 16
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   });

@@ -2,7 +2,10 @@
 import { evalCamera } from '../anim/evaluate.js';
 import { localWithFollow } from '../anim/world.js';
 import { composeTransforms, applyCamera, cameraScreenTr } from './matrix.js';
-import { is3D, viewFor, isDefaultView, mul3, fromAffine, isIdentityAff, localAff, space3DOn } from '../anim/three-d.js';
+import { is3D, viewFor, isDefaultView, mul3, fromAffine, isIdentityAff, localAff, space3DOn, planeLin } from '../anim/three-d.js';
+import { evalLights, hasLights, litLayer, shadowsActive, materialOf } from '../anim/lights.js';
+import { makeLighter } from './lighting.js';
+import { innerFrame, groupHidden } from '../anim/time.js';
 import { plane3D, depthOrder } from '../anim/space3d.js';
 import { drawPerspective } from './persp.js';
 import { blendToComposite } from './blend.js';
@@ -229,6 +232,8 @@ export function createRenderEngine(opts = {}) {
       camScr,            // R8-1: leaf 에서 applyCamera 로 얹는 카메라(가운데 축척+이동)
       view3:        viewFor(doc, f), // R47: 3D 시점은 바깥(맨 위) 프레임 기준 하나(시간 그룹 안에서도 같은 카메라)
       par3:         null,            // R47: 바깥 3D 그룹들이 합쳐 준 아핀(그룹 렌더가 채움)
+      lights3:      hasLights(doc) ? evalLights(doc, f) : null,   // R49: 켜진 조명(맨 위 프레임 기준). 없으면 null = 예전 그대로
+      casters:      null,            // R49: 그림자 드리우는 3D 레이어(아래에서 채움)
       blur:         _activeBlur(), // R34a: GPU 흐림 서비스(없으면 null → CPU blur.js). 효과 env 로도 내려간다.
       renderMask: null,
     };
@@ -246,6 +251,9 @@ export function createRenderEngine(opts = {}) {
       });
     };
 
+    // R49: 그림자 — 드리우는 3D 레이어마다 평평한 그림(알파)을 미리 한 번 그려 둔다(받는 레이어가 먼저 그려져도 쓸 수 있게).
+    if (rctx.lights3 && shadowsActive(doc)) rctx.casters = _buildCasters(ctx, doc, rctx);
+
     // R41: GPU 프레임 — 한 프레임을 GPU 판 위에서 겹치고 맨 끝에 한 번만 CPU 캔버스로 되가져온다.
     //   GPU 가 꺼져 있으면 아래 for 문은 예전(CPU)과 같다.
     const gf = _activeFrame();
@@ -260,6 +268,57 @@ export function createRenderEngine(opts = {}) {
       return;
     }
     _renderGpuFrame(ctx, doc, rctx, gf, width, height);
+  }
+
+  // R49: 그림자 드리우는 3D 레이어 모으기. 맨 위와 그룹 안(인스턴스 안은 빼고)을 그리기와 같은 규칙으로 따라간다.
+  //   그림자 맵 = 출력 범위를 사방 절반씩 넓힌 곳(가로·세로 2배)을 절반 해상도로 — 출력과 같은 픽셀 수, 가장자리는 조금 부드럽다.
+  function _buildCasters(ctx, doc, rctx) {
+    const T = ctx.getTransform();
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    const { motions: mot, renderScale, camScr, frameCount } = rctx;
+    const rs = renderScale || 1;
+    const A = mul3(fromAffine(T), [rs * camScr.z, 0, rs * camScr.tx, 0, rs * camScr.z, rs * camScr.ty, 0, 0, 1]);
+    const sc = 0.5, ox = -W / 2, oy = -H / 2, mw = W, mh = H;
+    const out = [];
+    const walk = (ids, parentTr, par3, fc) => {
+      for (const id of ids) {
+        const l = doc.layers[id];
+        if (!l || l.visible === false) continue;
+        const wtr = composeTransforms(parentTr, localWithFollow(doc, id, fc, mot));
+        if (l.type === 'group') {
+          if (l.time && groupHidden(l, fc, frameCount)) continue;
+          let p3 = par3;
+          if (is3D(l) && space3DOn(doc)) {
+            const pl = plane3D(doc, l, fc, mot, parentTr, par3, { x: wtr.x ?? 0, y: wtr.y ?? 0 });
+            const a = pl.aff ?? localAff(pl.P, pl.t3);
+            if (!isIdentityAff(a)) p3 = a;
+          }
+          walk(l.childOrder ?? [], { ...wtr, alpha: 1 }, p3, l.time ? innerFrame(l, fc, frameCount) : fc);
+          continue;
+        }
+        if (!is3D(l) || !materialOf(l).cast) continue;
+        const alpha = (wtr.alpha ?? 1) * (l.opacity ?? 1);
+        if (alpha < 0.004) continue;
+        const pl = plane3D(doc, l, fc, mot, parentTr, par3, { x: wtr.x ?? 0, y: wtr.y ?? 0 });
+        const lin = planeLin(pl.P, pl.aff ? { aff: pl.aff } : pl.t3);
+        const cv = rctx.pool.borrow(mw, mh);
+        const cc = cv.getContext('2d');
+        cc.setTransform(1, 0, 0, 1, 0, 0); cc.clearRect(0, 0, mw, mh);
+        cc.setTransform(sc * T.a, sc * T.b, sc * T.c, sc * T.d, sc * (T.e - ox), sc * (T.f - oy));
+        cc.globalAlpha = 1; cc.globalCompositeOperation = 'source-over';
+        const sTr = _scaleWorldTr(applyCamera(wtr, camScr), renderScale);
+        const flatLayer = (l.blend && l.blend !== 'normal') ? { ...l, blend: 'normal' } : l;
+        _drawLeafAt(cc, flatLayer, l.type, sTr, alpha, fc === rctx.f ? rctx : { ...rctx, f: fc });
+        cc.setTransform(1, 0, 0, 1, 0, 0);
+        const d = cc.getImageData(0, 0, mw, mh).data;
+        const a = new Uint8Array(mw * mh);
+        for (let i = 0, j = 3; i < a.length; i++, j += 4) a[i] = d[j];
+        rctx.pool.release(cv);
+        out.push({ id, lin, A, map: { a, w: mw, h: mh, ox, oy, s: sc } });
+      }
+    };
+    walk(doc.order, _IDENTITY_TR, null, rctx.f);
+    return out;
   }
 
   // R41: GPU 프레임 그리기.
@@ -513,7 +572,9 @@ export function createRenderEngine(opts = {}) {
       // R46: 3D 카메라가 켜져 있으면 판이 평평해도 시점이 바뀌므로 원근으로 그린다(기본 시점과 같으면 2D 경로).
       const view = rctx.view3 ?? viewFor(doc, f);
       const flat = pl.aff ? isIdentityAff(pl.aff) : !(pl.t3.z || pl.t3.rx || pl.t3.ry);
-      if (!flat || !isDefaultView(view, doc)) {
+      // R49: 조명을 받는 레이어는 평평해도 밝기가 바뀌므로 이 경로로(조명이 없으면 lit = false → 예전 그대로).
+      const lit = !!rctx.lights3 && litLayer(doc, layer);
+      if (!flat || !isDefaultView(view, doc) || lit) {
         const T = outputCtx.getTransform();
         const rs = renderScale || 1;
         const A = mul3(fromAffine(T), [rs * camScr.z, 0, rs * camScr.tx, 0, rs * camScr.z, rs * camScr.ty, 0, 0, 1]);
@@ -523,7 +584,12 @@ export function createRenderEngine(opts = {}) {
           alpha: totalAlpha, blend: layer.blend,
           drawFlat: (fc) => _drawLeafAt(fc, flatLayer, type, sTr, 1, rctx),
           // R48: GPU 미리보기 — 출력 판에 보통 섞기로 얹을 때만(그룹 안·섞기 모드·가리기 중간 캔버스는 CPU)
-          gpu: (rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null,
+          // R49: 조명을 받는 레이어는 아직 CPU(셰이더에 조명 없음)
+          gpu: (!lit && rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null,
+          ...(lit ? (() => {
+            const lin = planeLin(pl.P, t3);
+            return { lin, lighter: makeLighter({ lights: rctx.lights3, lin, eye: view.E, casters: rctx.casters ?? [], selfId: layer.id, accept: materialOf(layer).accept }) };
+          })() : {}),
         });
         return;
       }

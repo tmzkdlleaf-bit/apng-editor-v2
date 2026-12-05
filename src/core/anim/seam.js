@@ -1,4 +1,5 @@
 import { evalTransform, evalCamera } from './evaluate.js';
+import { LIGHT_PROPS } from './lights.js';
 import { evalCamera3D, CAM3D_KEYS } from './three-d.js';
 import { evalProp } from './prop.js';
 import { localFrame } from './time.js';
@@ -114,6 +115,15 @@ export function checkLoopSeam(doc, motions) {
   for (const prop of ['x', 'y', 'zoom']) {
     if (Math.abs(cam0[prop] - camN[prop]) > 1e-6) {
       issues.push({ layerId: '__camera__', prop, at0: cam0[prop], atEnd: camN[prop] });
+    }
+  }
+  // R49: 조명(켜진 것)
+  const lid = (doc.lights3d ?? []).filter((L) => L && L.on !== false);
+  for (const L of lid) {
+    for (const prop of LIGHT_PROPS) {
+      const p = L[prop]; if (!p?.keys?.length) continue;
+      const a = Number(evalProp(p, 0)), b = Number(evalProp(p, frameCount));
+      if (Math.abs(a - b) > 1e-6) issues.push({ layerId: '__camera__', prop: `light.${prop}`, at0: a, atEnd: b, lightName: L.name });
     }
   }
   // R46: 3D 카메라(켜져 있을 때만)

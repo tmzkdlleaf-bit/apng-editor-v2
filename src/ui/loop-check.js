@@ -5,7 +5,8 @@ import { getEffect } from '../effects/registry.js';
 import motionRegistry from '../motions/registry.js';
 
 const PROP_KO = { x: 'X', y: 'Y', scale: '크기', scaleX: '가로', scaleY: '세로', rotation: '회전', alpha: '투명도', zoom: '줌',
-  '3d.px': '3D 위치 X', '3d.py': '3D 위치 Y', '3d.pz': '3D 위치 Z', '3d.tx': '바라보는 점 X', '3d.ty': '바라보는 점 Y', '3d.tz': '바라보는 점 Z', '3d.fov': '화각' };
+  '3d.px': '3D 위치 X', '3d.py': '3D 위치 Y', '3d.pz': '3D 위치 Z', '3d.tx': '바라보는 점 X', '3d.ty': '바라보는 점 Y', '3d.tz': '바라보는 점 Z', '3d.fov': '화각',
+  'light.intensity': '조명 세기', 'light.px': '조명 위치 X', 'light.py': '조명 위치 Y', 'light.pz': '조명 위치 Z', 'light.tx': '조명 바라보는 점 X', 'light.ty': '조명 바라보는 점 Y', 'light.tz': '조명 바라보는 점 Z', 'light.cone': '조명 원뿔 각도', 'light.feather': '조명 가장자리', 'light.dark': '그림자 진하기' };
 const TEXT_KO = { reveal: '타자기', charAnim: '글자 애니' };
 
 let _open = null;

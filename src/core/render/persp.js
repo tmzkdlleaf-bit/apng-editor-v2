@@ -95,6 +95,19 @@ export function drawPerspective(outputCtx, opts) {
   // 한 줄 안에서는 분자·분모가 x 에 대해 1차식 → 더하기로만 나아간다.
   const m0 = M[0], m3 = M[3], m6 = M[6], n6 = N[6], w0 = Wrow[0];
   const ofx = fx0 + 0.5, ofy = fy0 + 0.5;
+  // R49: 조명 — 밝기를 곱한다(조명이 없으면 opts.lighter 없음 = 예전 그대로).
+  const lighter = opts.lighter ?? null, lin = opts.lin ?? null;
+  const LC = lighter?.constant ?? null, LA = (lighter && !LC) ? lighter.at : null;
+  const n0 = N[0], n3 = N[3];
+  const _light = (o, nqx, nqy, qz) => {
+    let r;
+    if (LC) r = LC;
+    else {
+      const qx = nqx / qz, qy = nqy / qz;
+      r = LA([lin.X[0] * qx + lin.X[1] * qy + lin.X[2], lin.Y[0] * qx + lin.Y[1] * qy + lin.Y[2], lin.Z[0] * qx + lin.Z[1] * qy + lin.Z[2]]);
+    }
+    dst[o] = dst[o] * r[0]; dst[o + 1] = dst[o + 1] * r[1]; dst[o + 2] = dst[o + 2] * r[2];
+  };
   for (let y = 0; y < oh; y++) {
     const py = oy0 + y + 0.5, px0 = ox0 + 0.5;
     let nx = m0 * px0 + M[1] * py + M[2];
@@ -102,8 +115,9 @@ export function drawPerspective(outputCtx, opts) {
     let hz = m6 * px0 + M[7] * py + M[8];
     let qz = n6 * px0 + N[7] * py + N[8];
     let ww = w0 * px0 + Wrow[1] * py + Wrow[2];
+    let nqx = n0 * px0 + N[1] * py + N[2], nqy = n3 * px0 + N[4] * py + N[5];
     let o = y * ow * 4;
-    for (let x = 0; x < ow; x++, nx += m0, ny += m3, hz += m6, qz += n6, ww += w0, o += 4) {
+    for (let x = 0; x < ow; x++, nx += m0, ny += m3, hz += m6, qz += n6, ww += w0, nqx += n0, nqy += n3, o += 4) {
       if (hz === 0 || qz === 0 || !(ww / qz > 1e-3)) continue;
       const sx = nx / hz - ofx;
       const sy = ny / hz - ofy;
@@ -122,6 +136,7 @@ export function drawPerspective(outputCtx, opts) {
           dst[o + 2] = src[i00 + 2] * w00 + src[i01 + 2] * w01 + src[i10 + 2] * w10 + src[i11 + 2] * w11;
           dst[o + 3] = 255;
           any = true;
+          if (lighter) _light(o, nqx, nqy, qz);
           continue;
         }
         if (src[i00 + 3] === 0 && src[i01 + 3] === 0 && src[i10 + 3] === 0 && src[i11 + 3] === 0) continue;
@@ -136,6 +151,7 @@ export function drawPerspective(outputCtx, opts) {
       const k = 1 / sa;
       dst[o] = sr * k; dst[o + 1] = sg * k; dst[o + 2] = sb * k; dst[o + 3] = sa;
       any = true;
+      if (lighter) _light(o, nqx, nqy, qz);
     }
   }
   pool.release(F);

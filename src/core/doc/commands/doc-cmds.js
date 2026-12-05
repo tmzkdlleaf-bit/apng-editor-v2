@@ -2,6 +2,8 @@
 //   (R23d item 12: commands.js 에서 종류별로 떼어냄, 동작 동일)
 import { _pa, _get } from '../patch.js';
 import { CAM3D_KEYS, defaultCamera3DValues } from '../../anim/three-d.js';
+import { LIGHT_KINDS, LIGHT_PROPS, LIGHT_KIND_LABEL, lightDefaults } from '../../anim/lights.js';
+import { newId } from '../schema.js';
 
 export const docCommands = {
   // R37: 장면 표시 하나 넣기/빼기(그 프레임에 있으면 빼고, 없으면 넣는다).
@@ -52,6 +54,11 @@ export const docCommands = {
         offsetAxis(['camera', 'y'], doc.camera?.y, dy);
         // R46: 3D 카메라 위치·바라보는 점도 같이 옮긴다(레이어와 같은 거리 유지).
         for (const [k, dd] of [['px', dx], ['tx', dx], ['py', dy], ['ty', dy]]) offsetAxis(['camera3d', k], doc.camera3d?.[k], dd);
+        // R49: 조명 위치·바라보는 점도 같이 옮긴다
+        if (Array.isArray(doc.lights3d) && doc.lights3d.length) {
+          const sh = (p, dd) => (p ? { ...p, value: (p.value ?? 0) + dd, ...(p.keys?.length ? { keys: p.keys.map((k) => ({ ...k, v: k.v + dd })) } : {}) } : p);
+          _pa(doc, patches, ['lights3d'], doc.lights3d.map((L) => ({ ...L, px: sh(L.px, dx), tx: sh(L.tx, dx), py: sh(L.py, dy), ty: sh(L.ty, dy) })));
+        }
       }
     }
   },
@@ -102,6 +109,67 @@ export const docCommands = {
       for (const k of CAM3D_KEYS) if (!next[k]) next[k] = { value: def[k], keys: [] };
     }
     _pa(doc, patches, ['camera3d'], next);
+  },
+
+  // ── R49: 3D 조명 — 목록은 통째로 바꾼다(되돌리기 1건) ─────────────────
+  addLight(doc, cmd, patches) {
+    const kind = LIGHT_KINDS.includes(cmd.kind) ? cmd.kind : 'point';
+    const list = Array.isArray(doc.lights3d) ? doc.lights3d : [];
+    const def = lightDefaults(doc, kind);
+    const n = list.filter((L) => L.kind === kind).length + 1;
+    const L = { id: cmd.id ?? newId('lgt_'), name: `${LIGHT_KIND_LABEL[kind]} ${n}`, kind, color: '#ffffff', on: true, cast: false };
+    for (const k of LIGHT_PROPS) L[k] = { value: def[k], keys: [] };
+    _pa(doc, patches, ['lights3d'], [...list, L]);
+  },
+  removeLight(doc, cmd, patches) {
+    const list = Array.isArray(doc.lights3d) ? doc.lights3d : [];
+    if (!list.some((L) => L.id === cmd.id)) return;
+    _pa(doc, patches, ['lights3d'], list.filter((L) => L.id !== cmd.id));
+  },
+  // 움직이지 않는 값: name · kind · color · on · cast
+  setLight(doc, cmd, patches) {
+    const list = Array.isArray(doc.lights3d) ? doc.lights3d : [];
+    const i = list.findIndex((L) => L.id === cmd.id);
+    if (i < 0) return;
+    const p = {};
+    for (const [k, v] of Object.entries(cmd.patch ?? {})) {
+      if (k === 'kind' && LIGHT_KINDS.includes(v)) p.kind = v;
+      else if (k === 'color' && /^#[0-9a-fA-F]{6}$/.test(v)) p.color = v;
+      else if (k === 'name') p.name = String(v);
+      else if (k === 'on' || k === 'cast') p[k] = !!v;
+    }
+    if (!Object.keys(p).length) return;
+    const next = [...list]; next[i] = { ...list[i], ...p };
+    _pa(doc, patches, ['lights3d'], next);
+  },
+  // 움직일 수 있는 값(세기·위치·바라보는 점·원뿔·가장자리·그림자 진하기). f 가 있으면 키.
+  setLightProp(doc, cmd, patches) {
+    const list = Array.isArray(doc.lights3d) ? doc.lights3d : [];
+    const i = list.findIndex((L) => L.id === cmd.id);
+    if (i < 0 || !LIGHT_PROPS.includes(cmd.prop) || !Number.isFinite(cmd.value)) return;
+    const prop = list[i][cmd.prop] ?? { value: cmd.value, keys: [] };
+    let np;
+    if (cmd.f !== undefined) {
+      const keys = [...(prop.keys ?? [])];
+      const idx = keys.findIndex((k) => k.f === cmd.f);
+      if (idx !== -1) keys[idx] = { ...keys[idx], v: cmd.value, ...(cmd.ease !== undefined ? { ease: cmd.ease } : {}) };
+      else { keys.push({ f: cmd.f, v: cmd.value, ease: cmd.ease ?? 'linear' }); keys.sort((a, b) => a.f - b.f); }
+      np = { ...prop, keys };
+    } else {
+      if (prop.keys?.length) throw new Error('키프레임이 있는 조명 값은 f를 지정');
+      np = { ...prop, value: cmd.value };
+    }
+    const next = [...list]; next[i] = { ...list[i], [cmd.prop]: np };
+    _pa(doc, patches, ['lights3d'], next);
+  },
+  removeLightKey(doc, cmd, patches) {
+    const list = Array.isArray(doc.lights3d) ? doc.lights3d : [];
+    const i = list.findIndex((L) => L.id === cmd.id);
+    if (i < 0 || !LIGHT_PROPS.includes(cmd.prop)) return;
+    const prop = list[i][cmd.prop];
+    if (!prop?.keys?.some((k) => k.f === cmd.f)) return;
+    const next = [...list]; next[i] = { ...list[i], [cmd.prop]: { ...prop, keys: prop.keys.filter((k) => k.f !== cmd.f) } };
+    _pa(doc, patches, ['lights3d'], next);
   },
 
   // R47: 3D 공간 규칙(깊이 순서·3D 부모) 켜기/끄기

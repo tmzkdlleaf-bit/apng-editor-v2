@@ -91,7 +91,7 @@ test.describe('R37 박자·표시', () => {
       const px = (doc) => { const c = mk(48, 48); eng.renderFrame(c.getContext('2d'), doc, 1, {}); return [...c.getContext('2d').getImageData(0, 0, 48, 48).data].join(','); };
       return { ver: m.version, markers: m.markers, beat: m.layers[a.id].audio.beat, same: px(v10) === px(m), badBeat: mb.layers[a.id].audio.beat, badMarkers: mb.markers };
     });
-    expect(r.ver).toBe(15);   // R47: 최신 15
+    expect(r.ver).toBe(16);   // R49: 최신 16
     expect(r.markers).toEqual([]);
     expect(r.beat).toBe(null);
     expect(r.same).toBe(true);

@@ -91,6 +91,18 @@ export const layerCommands = {
     }
   },
 
+  // R49: 3D 레이어 재질 스위치 — key: lit(빛 받기) · cast(그림자 드리우기) · accept(그림자 받기)
+  setMaterial(doc, cmd, patches) {
+    if (!['lit', 'cast', 'accept'].includes(cmd.key)) return;
+    for (const id of cmd.ids ?? []) {
+      const l = doc.layers[id];
+      if (!l || !THREE_D_TYPES.has(l.type) || l.type === 'group') continue;
+      const cur = l.material ?? { lit: true, cast: false, accept: true };
+      if (cur[cmd.key] === !!cmd.value) continue;
+      _pa(doc, patches, ['layers', id, 'material'], { ...cur, [cmd.key]: !!cmd.value });
+    }
+  },
+
   setLayer(doc, cmd, patches) {
     const { id, patch } = cmd;
     if (!doc.layers[id]) return;

@@ -24,7 +24,9 @@ export function cameraHasKeys(doc) {
   if (_hasKeys(cam.x) || _hasKeys(cam.y) || _hasKeys(cam.zoom)) return true;
   // R46: 3D 카메라 키도 같은 카메라 줄에 보인다.
   const c3 = doc.camera3d;
-  return !!c3 && ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov'].some((k) => _hasKeys(c3[k]));
+  if (c3 && ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov'].some((k) => _hasKeys(c3[k]))) return true;
+  // R49: 조명 키도 카메라 줄에
+  return (doc.lights3d ?? []).some((L) => ['intensity', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'cone', 'feather', 'dark'].some((k) => _hasKeys(L[k])));
 }
 
 // 레이어 transform에서 키가 있는 속성 목록
