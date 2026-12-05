@@ -5,7 +5,7 @@ import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
 import { FOCAL_K, DEFAULT_FOV, CAM3D_KEYS } from '../anim/three-d.js';
 
-export const CURRENT_VERSION = 14;
+export const CURRENT_VERSION = 15;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -132,6 +132,14 @@ const MIGRATIONS = {
 
   // v13 → v14 (R46): 3D 카메라(doc.camera3d). 예전 문서는 꺼진 카메라 = 기본 시점(픽셀 동일).
   13: (doc) => ({ ...doc, version: 14, camera3d: doc.camera3d ?? { on: false } }),
+
+  // v14 → v15 (R47): 3D 공간 규칙(깊이 순서·3D 부모). 3D 레이어가 이미 있던 파일은 꺼서 예전과 픽셀 동일하게,
+  //   3D 레이어가 없던 파일은 켠다(바뀌는 그림이 없다).
+  14: (doc) => {
+    const has3D = Object.values(doc.layers ?? {}).some((l) => l && l.threeD);
+    const c3 = doc.camera3d ?? { on: false };
+    return { ...doc, version: 15, camera3d: { ...c3, space3d: c3.space3d ?? !has3D } };
+  },
 };
 
 export function migrate(doc) {
@@ -200,7 +208,7 @@ export function normalizeDoc(doc) {
 
   // R46: 3D 카메라 — 켜져 있으면 값 7개를 모두 채운다(없는 값은 지금 문서 크기의 기본 시점). 꺼져 있어도 있던 값은 남긴다.
   const c3 = (doc.camera3d && typeof doc.camera3d === 'object') ? doc.camera3d : {};
-  const ncam3 = { on: !!c3.on };
+  const ncam3 = { on: !!c3.on, space3d: c3.space3d !== false };
   {
     const W = nmeta.width, H = nmeta.height, d = Math.max(1, W * FOCAL_K);
     const def = { px: W / 2, py: H / 2, pz: -d, tx: W / 2, ty: H / 2, tz: 0, fov: DEFAULT_FOV };

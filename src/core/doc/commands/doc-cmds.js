@@ -104,6 +104,12 @@ export const docCommands = {
     _pa(doc, patches, ['camera3d'], next);
   },
 
+  // R47: 3D 공간 규칙(깊이 순서·3D 부모) 켜기/끄기
+  setSpace3D(doc, cmd, patches) {
+    const cur = doc.camera3d ?? { on: false };
+    _pa(doc, patches, ['camera3d'], { ...cur, space3d: !!cmd.on });
+  },
+
   // R46: 3D 카메라 여러 값을 한 번에(궤도 도구). values = { px: n, ... }, f 가 있으면 키로(키가 있는 값은 항상 키로).
   setCamera3DValues(doc, cmd, patches) {
     const cam = doc.camera3d;

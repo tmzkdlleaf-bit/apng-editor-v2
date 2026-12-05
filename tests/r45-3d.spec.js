@@ -139,11 +139,11 @@ test.describe('R45 3D 레이어', () => {
       return { d: d1 - d0, made, offKeeps, back: { on: back.layers[s.id].threeD, ry: back.layers[s.id].transform.rotationY.value }, ver: up.version, cur: CURRENT_VERSION, upRy: up.layers[s.id].transform.rotationY.value, undone: store.get().layers[s.id].threeD ?? false };
     });
     expect(r.d).toBe(1);
-    expect(r.made).toEqual({ on: true, z: { value: 0, keys: [] }, rx: { value: 0, keys: [] }, ry: { value: 0, keys: [] }, group: null });
+    expect(r.made).toEqual({ on: true, z: { value: 0, keys: [] }, rx: { value: 0, keys: [] }, ry: { value: 0, keys: [] }, group: true });   // R47: 그룹도 3D 를 켤 수 있다
     expect(r.offKeeps).toBe(25);
     expect(r.back).toEqual({ on: true, ry: 25 });
-    expect(r.ver).toBe(14);
-    expect(r.cur).toBe(14);
+    expect(r.ver).toBe(15);
+    expect(r.cur).toBe(15);
     expect(r.upRy).toBe(25);
     expect(r.undone).toBe(false);
   });

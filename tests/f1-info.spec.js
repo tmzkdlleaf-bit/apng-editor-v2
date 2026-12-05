@@ -23,7 +23,8 @@ test('F1-9 — 그룹 선택 → 그룹 정보(자식 수) 표시, 이미지 선
   await page.evaluate((id) => window.__editorState.set({ selection: [id] }), gid);
   await page.waitForTimeout(80);
 
-  const groupSec = page.locator('.inspector-section', { hasText: '그룹' });
+  // R47: 3D 카메라 칸 안내문에도 '그룹' 이 있어 제목으로 찾는다
+  const groupSec = page.locator('.inspector-section:has(.inspector-section-title:text-is("그룹"))');
   await expect(groupSec).toBeVisible();
   // 새 그룹 섹션은 기본 펼침 — 자식 수(N개) 표시
   await expect(groupSec.locator('.info-value').first()).toContainText('개');

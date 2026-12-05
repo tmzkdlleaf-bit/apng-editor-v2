@@ -16,7 +16,8 @@ import { hasExpr, runExpr } from './expr.js';
 import { exprCtx } from './evaluate.js';
 
 export const FOCAL_K = 1.3889;   // d = 너비 × 1.3889 = (너비/2) / tan(19.8°)
-export const THREE_D_TYPES = new Set(['image', 'anim', 'text', 'shape']);
+// R47: 그룹도 3D 를 켤 수 있다 — 그룹 자신은 판으로 그리지 않고, 깊이·회전을 안의 3D 레이어에 물려준다.
+export const THREE_D_TYPES = new Set(['image', 'anim', 'text', 'shape', 'group']);
 export const THREE_D_KEYS = ['z', 'rotationX', 'rotationY'];
 
 export function is3D(layer) { return !!(layer && layer.threeD && THREE_D_TYPES.has(layer.type)); }
@@ -96,6 +97,11 @@ export function isDefaultView(view, doc) {
 
 // 판 위 점 q 의 3D 좌표 성분(q 에 대한 1차식 계수). P = 판 기준점(문서), t3 = { z, rx, ry }(도).
 function _lin(P, t3) {
+  // R47: 부모(3D 그룹·따라가는 3D 대상)를 합친 일반 아핀 { aff: { M, t } } — X3 = M·(qx, qy, 0) + t
+  if (t3.aff) {
+    const { M, t } = t3.aff;
+    return { X: [M[0], M[1], t[0]], Y: [M[3], M[4], t[1]], Z: [M[6], M[7], t[2]] };
+  }
   const ax = (t3.rx ?? 0) * Math.PI / 180, ay = (t3.ry ?? 0) * Math.PI / 180;
   const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
   // dx = qx − Px, dy = qy − Py
@@ -208,4 +214,59 @@ export function orbitCamera(cam, dx, dy, mode, W) {
     py: cam.ty - dist * Math.sin(pitch),
     pz: cam.tz - dist * Math.cos(yaw) * cp,
   };
+}
+
+
+// ── 3D 공간 규칙(R47): 깊이 순서 · 3D 부모 ───────────────────────
+//   doc.camera3d.space3d !== false 일 때만 적용한다(R47 전에 3D 레이어가 있던 파일은 migrate 가 false 로 둔다).
+export function space3DOn(doc) { return doc?.camera3d?.space3d !== false; }
+
+// 회전 행렬 R = Rx · Ry (행 우선 9개). 판 점 (dx, dy, dz) 를 Y축 → X축 순서로 돌린다(_lin 과 같은 규칙).
+export function rot3(t3) {
+  const ax = (t3.rx ?? 0) * Math.PI / 180, ay = (t3.ry ?? 0) * Math.PI / 180;
+  const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
+  return [cy, 0, -sy, sx * sy, cx, sx * cy, cx * sy, -sx, cx * cy];
+}
+
+export const AFF_ID = Object.freeze({ M: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] });
+
+// 한 판의 자기 변환: 평평한 점 v=(x, y, z) → (Px, Py, z판) + R·(v − (Px, Py, 0))
+export function localAff(P, t3) {
+  const M = rot3(t3);
+  const t = [
+    P.x - (M[0] * P.x + M[1] * P.y),
+    P.y - (M[3] * P.x + M[4] * P.y),
+    (t3.z ?? 0) - (M[6] * P.x + M[7] * P.y),
+  ];
+  return { M, t };
+}
+
+// outer ∘ inner (inner 를 먼저 적용)
+export function composeAff(outer, inner) {
+  if (!outer) return inner;
+  if (!inner) return outer;
+  const M = mul3(outer.M, inner.M);
+  const a = outer.M, b = inner.t;
+  return { M, t: [
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + outer.t[0],
+    a[3] * b[0] + a[4] * b[1] + a[5] * b[2] + outer.t[1],
+    a[6] * b[0] + a[7] * b[1] + a[8] * b[2] + outer.t[2],
+  ] };
+}
+
+export function affPoint(aff, x, y, z = 0) {
+  const { M, t } = aff;
+  return [M[0] * x + M[1] * y + M[2] * z + t[0], M[3] * x + M[4] * y + M[5] * z + t[1], M[6] * x + M[7] * y + M[8] * z + t[2]];
+}
+
+export function isIdentityAff(a) {
+  if (!a) return true;
+  const I = AFF_ID.M;
+  for (let i = 0; i < 9; i++) if (Math.abs(a.M[i] - I[i]) > 1e-12) return false;
+  return Math.abs(a.t[0]) < 1e-9 && Math.abs(a.t[1]) < 1e-9 && Math.abs(a.t[2]) < 1e-9;
+}
+
+// 세계 점의 카메라 앞쪽 거리(클수록 멀다)
+export function viewDepth(view, X) {
+  return (X[0] - view.E[0]) * view.fw[0] + (X[1] - view.E[1]) * view.fw[1] + (X[2] - view.E[2]) * view.fw[2];
 }

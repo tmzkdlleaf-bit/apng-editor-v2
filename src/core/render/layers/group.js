@@ -2,6 +2,7 @@
 import { blendToComposite } from '../blend.js';
 import { hasActiveFx, runFxStack } from '../fx-stack.js';
 import { innerFrame, groupHidden } from '../../anim/time.js';
+import { depthOrder } from '../../anim/space3d.js';
 
 export function renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, rctx, renderLayerFn) {
   const { doc, pool, width, height, viewOffsetX = 0, viewOffsetY = 0, f, frameCount, effects, renderScale = 1, rawDocWidth, rawDocHeight } = rctx;
@@ -26,7 +27,8 @@ export function renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, rctx, re
   // 자식에게 넘기는 parentTr: 위치·회전·축척은 그대로, alpha=1
   const childParentTr = { ...worldTr, alpha: 1 };
 
-  const childOrder = layer.childOrder ?? [];
+  // R47: 그룹 안 3D 레이어는 그룹 안에서만 깊이 순서로(2D 레이어는 경계)
+  const childOrder = depthOrder(doc, layer.childOrder ?? [], childRctx.f, childRctx.motions, childParentTr, childRctx.par3 ?? null, childRctx.view3);
   for (const childId of childOrder) {
     const child = doc.layers[childId];
     if (!child || child.visible === false) continue;

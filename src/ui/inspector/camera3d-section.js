@@ -37,6 +37,17 @@ export function createCamera3DSection(store, editorState) {
   swRow.append(sw, swText, swHint);
   body.appendChild(swRow);
 
+  // R47: 3D 공간 규칙(깊이 순서·3D 부모) — 카메라 켜기와 따로. R47 전에 3D 를 쓰던 파일은 꺼져 있다.
+  const spRow = document.createElement('label');
+  spRow.className = 'prop-row three-d-switch';
+  const sp = document.createElement('input'); sp.type = 'checkbox';
+  const spText = document.createElement('span'); spText.textContent = '깊이 순서·3D 부모';
+  const spHint = document.createElement('span'); spHint.className = 'three-d-hint';
+  spHint.textContent = '먼 3D 레이어부터 그리고, 3D 그룹·대상의 회전을 물려받습니다';
+  spRow.append(sp, spText, spHint);
+  body.appendChild(spRow);
+  sp.addEventListener('change', () => { store.apply({ type: 'setSpace3D', on: sp.checked }); });
+
   const fieldsWrap = document.createElement('div');
   body.appendChild(fieldsWrap);
   const fields = {}, kts = {}, ebs = {};
@@ -92,6 +103,7 @@ export function createCamera3DSection(store, editorState) {
     section.style.display = show ? '' : 'none';
     if (!show) { if (exprPanel.current()) exprPanel.close(); return; }
     sw.checked = on;
+    sp.checked = doc.camera3d?.space3d !== false;
     fieldsWrap.style.display = on ? '' : 'none';
     if (!on) { if (exprPanel.current()) exprPanel.close(); return; }
     exprPanel.refresh();

@@ -1,5 +1,6 @@
 // 인스턴스 레이어 — 마스터 그룹을 참조해 오버라이드 적용 후 렌더
 import { blendToComposite } from '../blend.js';
+import { depthOrder } from '../../anim/space3d.js';
 import { hasActiveFx, runFxStack } from '../fx-stack.js';
 import { innerFrame, groupHidden } from '../../anim/time.js';
 
@@ -15,7 +16,8 @@ export function renderInstanceLayer(outputCtx, layer, worldTr, totalAlpha, rctx,
   const childRctx = (innerF === f) ? rctx : { ...rctx, f: innerF };
 
   const overrides  = layer.overrides ?? {};
-  const childOrder = master.childOrder ?? [];
+  // R47: 원본 그룹 안의 3D 레이어도 깊이 순서로(덮어쓴 값 포함)
+  const _get = (id) => (doc.layers[id] && overrides[id] ? { ...doc.layers[id], ...overrides[id] } : doc.layers[id]);
   const offscreen  = pool.borrow(width, height);
   const offCtx     = offscreen.getContext('2d');
 
@@ -25,6 +27,7 @@ export function renderInstanceLayer(outputCtx, layer, worldTr, totalAlpha, rctx,
   }
 
   const childParentTr = { ...worldTr, alpha: 1 };
+  const childOrder = depthOrder(doc, master.childOrder ?? [], childRctx.f, childRctx.motions, childParentTr, childRctx.par3 ?? null, childRctx.view3, _get);
 
   for (const childId of childOrder) {
     const childBase = doc.layers[childId];

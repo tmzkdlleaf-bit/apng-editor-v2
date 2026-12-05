@@ -99,6 +99,9 @@ export function createThreeDSection(store, editorState) {
     section.style.display = show ? '' : 'none';
     if (!show) { if (exprPanel.current()) exprPanel.close(); return; }
     const doc = store.get(); const f = editorState.get().f;
+    // R47: 그룹은 자신을 판으로 그리지 않고 안의 3D 레이어에 깊이·회전을 물려준다
+    swHint.textContent = ids.every((id) => doc.layers[id].type === 'group')
+      ? '안의 3D 레이어가 깊이와 회전을 물려받습니다' : '깊이와 기울기로 원근이 생깁니다';
     const ons = ids.map((id) => !!doc.layers[id].threeD);
     const allOn = ons.every(Boolean), anyOn = ons.some(Boolean);
     sw.checked = allOn; sw.indeterminate = anyOn && !allOn;

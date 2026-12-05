@@ -2,7 +2,8 @@
 import { evalCamera } from '../anim/evaluate.js';
 import { localWithFollow } from '../anim/world.js';
 import { composeTransforms, applyCamera, cameraScreenTr } from './matrix.js';
-import { is3D, eval3D, viewFor, isDefaultView, mul3, fromAffine } from '../anim/three-d.js';
+import { is3D, viewFor, isDefaultView, mul3, fromAffine, isIdentityAff, localAff, space3DOn } from '../anim/three-d.js';
+import { plane3D, depthOrder } from '../anim/space3d.js';
 import { drawPerspective } from './persp.js';
 import { blendToComposite } from './blend.js';
 
@@ -226,6 +227,8 @@ export function createRenderEngine(opts = {}) {
       renderScale,
       quality,           // R20-C: draft(절반)·재생 중이면 번짐 samples 를 줄인다
       camScr,            // R8-1: leaf 에서 applyCamera 로 얹는 카메라(가운데 축척+이동)
+      view3:        viewFor(doc, f), // R47: 3D 시점은 바깥(맨 위) 프레임 기준 하나(시간 그룹 안에서도 같은 카메라)
+      par3:         null,            // R47: 바깥 3D 그룹들이 합쳐 준 아핀(그룹 렌더가 채움)
       blur:         _activeBlur(), // R34a: GPU 흐림 서비스(없으면 null → CPU blur.js). 효과 env 로도 내려간다.
       renderMask: null,
     };
@@ -247,7 +250,7 @@ export function createRenderEngine(opts = {}) {
     //   GPU 가 꺼져 있으면 아래 for 문은 예전(CPU)과 같다.
     const gf = _activeFrame();
     if (!gf) {
-      for (const layerId of doc.order) {
+      for (const layerId of depthOrder(doc, doc.order, f, rctx.motions, _IDENTITY_TR, null, rctx.view3)) {
         const layer = doc.layers[layerId];
         if (!layer || layer.visible === false) continue;
         // 레이어 하나가 터져도 프레임 전체가 멈추지 않게 그 레이어만 건너뛴다(R7-6). 경고는 한 번만.
@@ -350,7 +353,7 @@ export function createRenderEngine(opts = {}) {
       return true;
     };
 
-    for (const layerId of doc.order) {
+    for (const layerId of depthOrder(doc, doc.order, rctx.f, rctx.motions, _IDENTITY_TR, null, rctx.view3)) {
       const layer = doc.layers[layerId];
       if (!layer || layer.visible === false) continue;
       try {
@@ -472,7 +475,14 @@ export function createRenderEngine(opts = {}) {
     // group·instance 는 geometry 를 직접 쓰지 않고 자식에게 worldTr 을 그대로 넘긴다
     // → 문서 단위 worldTr 을 그대로 전달하고, renderScale 은 각 leaf 가 곱한다.
     if (type === 'group') {
-      renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, rctx, childRenderFn);
+      // R47: 3D 그룹 — 그룹의 깊이·X/Y 회전을 안의 3D 레이어에 물려준다(rctx.par3). 변환이 없으면 그대로.
+      let gctx = rctx;
+      if (is3D(layer) && space3DOn(doc)) {
+        const pl = plane3D(doc, layer, f, mot, parentTr, rctx.par3, { x: worldTr.x ?? 0, y: worldTr.y ?? 0 });
+        const a = pl.aff ?? localAff(pl.P, pl.t3);
+        if (!isIdentityAff(a)) gctx = { ...rctx, par3: a };
+      }
+      renderGroupLayer(outputCtx, layer, worldTr, totalAlpha, gctx, childRenderFn);
       return;
     }
     if (type === 'instance') {
@@ -489,16 +499,19 @@ export function createRenderEngine(opts = {}) {
 
     // R45: 3D 레이어 — 깊이·X/Y 회전이 하나라도 있으면 원근으로 그린다(모두 0 이면 아래 2D 경로 그대로 = 픽셀 동일).
     if (!isFullEffect && is3D(layer)) {
-      const t3 = eval3D(doc, layer, f);
+      // R47: 3D 부모(3D 그룹 rctx.par3 · 3D 따라가기 대상)가 있으면 합친 아핀으로 그린다.
+      const pl = plane3D(doc, layer, f, mot, parentTr, rctx.par3, { x: worldTr.x ?? 0, y: worldTr.y ?? 0 });
+      const t3 = pl.aff ? { aff: pl.aff } : pl.t3;
       // R46: 3D 카메라가 켜져 있으면 판이 평평해도 시점이 바뀌므로 원근으로 그린다(기본 시점과 같으면 2D 경로).
-      const view = t3 ? viewFor(doc, f) : null;
-      if (t3 && (t3.z || t3.rx || t3.ry || !isDefaultView(view, doc))) {
+      const view = rctx.view3 ?? viewFor(doc, f);
+      const flat = pl.aff ? isIdentityAff(pl.aff) : !(pl.t3.z || pl.t3.rx || pl.t3.ry);
+      if (!flat || !isDefaultView(view, doc)) {
         const T = outputCtx.getTransform();
         const rs = renderScale || 1;
         const A = mul3(fromAffine(T), [rs * camScr.z, 0, rs * camScr.tx, 0, rs * camScr.z, rs * camScr.ty, 0, 0, 1]);
         const flatLayer = (layer.blend && layer.blend !== 'normal') ? { ...layer, blend: 'normal' } : layer;
         drawPerspective(outputCtx, {
-          doc, P: { x: worldTr.x ?? 0, y: worldTr.y ?? 0 }, t3, A, view, pool: rctx.pool,
+          doc, P: pl.P, t3, A, view, pool: rctx.pool,
           alpha: totalAlpha, blend: layer.blend,
           drawFlat: (fc) => _drawLeafAt(fc, flatLayer, type, sTr, 1, rctx),
         });

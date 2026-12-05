@@ -182,11 +182,11 @@ test.describe('R46 3D 카메라', () => {
     expect(r.moved).toEqual([161, 250]);
     expect(r.offKeeps).toBe(161);
     expect(r.back).toEqual({ on: false, px: 161, expr: { on: true, src: 'value * 2' } });
-    expect(r.ver).toBe(14);
-    expect(r.cur).toBe(14);
-    expect(r.upCam).toEqual({ on: false });
-    expect(r.broken).toEqual({ px: 5, tx: 200, n: 8 });
-    expect(r.undone).toEqual({ on: false });
+    expect(r.ver).toBe(15);   // R47: 최신 15
+    expect(r.cur).toBe(15);
+    expect(r.upCam).toEqual({ on: false, space3d: true });   // R47: 3D 레이어 없는 파일은 공간 규칙 켬
+    expect(r.broken).toEqual({ px: 5, tx: 200, n: 9 });
+    expect(r.undone).toEqual({ on: false, space3d: true });
   });
 
   test('화면: 카메라 단추 → 3D 카메라 섹션 → 켜기 · 궤도 도구 끌기 1건 · 타임라인 카메라 줄', async ({ page }) => {
@@ -199,7 +199,7 @@ test.describe('R46 3D 카메라', () => {
     const sec = page.locator('.inspector-section', { has: page.locator('.inspector-section-title', { hasText: /^3D 카메라$/ }) });
     await expect(sec).toBeVisible();
     await expect(page.locator('.inspector-section-title', { hasText: /^화면 카메라$/ })).toBeVisible();
-    await sec.locator('.three-d-switch input').check();
+    await sec.locator('.three-d-switch', { hasText: '3D 카메라 켜기' }).locator('input').check();
     expect(await page.evaluate(() => window.__store.get().camera3d.on)).toBe(true);
     const fov = sec.locator('.num-field', { hasText: '화각' }).locator('input');
     await fov.fill('50'); await fov.press('Enter');
