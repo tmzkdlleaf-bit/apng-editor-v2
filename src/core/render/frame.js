@@ -345,6 +345,13 @@ export function createRenderEngine(opts = {}) {
         sinks++; gpuDirty = true;
       },
     };
+    // R48: 3D 레이어 원근을 GPU 에서(평평한 판만 CPU 로 그려 올림). 출력 판(sc)에 보통 섞기로 그릴 때만.
+    rctx.gpuPersp = (plan, alpha) => {
+      flushStage();
+      prof('GPU 원근', () => fr.persp(plan, alpha));
+      sinks++; gpuDirty = true;
+      return true;
+    };
     rctx.gpuAdjust = (adj) => {
       if (state === 'full') return false;       // 이미 CPU 에 전체가 있으면 CPU 로(왕복이 더 늘지 않게)
       flushStage();
@@ -361,7 +368,8 @@ export function createRenderEngine(opts = {}) {
         if (!blend) {
           // 판에 그려질 수 있으면 'over' 로. 이미지 종류는 GPU 로 갔으면(sinks 증가) 판이 비어 있다 — 쓸데없는 올리기를 막는다.
           //   아래를 읽는 레이어는 각 렌더러가 gpuNeedBackdrop 을 부른다.
-          const img = layer.type === 'image' || layer.type === 'anim' || layer.type === 'effect';   // R42: 효과도 GPU 로 바로 얹힐 수 있다
+          // R48: 3D 레이어도 GPU 로 바로 얹힐 수 있다(원근으로 그려지지 않으면 아래에서 'over')
+          const img = layer.type === 'image' || layer.type === 'anim' || layer.type === 'effect' || (is3D(layer) && layer.type !== 'group');
           if (!img && layer.type !== 'adjust' && state === 'empty') state = 'over';
           const n0 = sinks;
           _renderLayer(sc, layer, _IDENTITY_TR, rctx);
@@ -403,7 +411,7 @@ export function createRenderEngine(opts = {}) {
       });
     }
     if (ownStage) pool.release(stage);
-    rctx.mainCtx = rctx.gpuSink = rctx.gpuFlush = rctx.gpuNeedBackdrop = rctx.gpuAdjust = rctx.gpuEffect = null;
+    rctx.mainCtx = rctx.gpuSink = rctx.gpuFlush = rctx.gpuNeedBackdrop = rctx.gpuAdjust = rctx.gpuEffect = rctx.gpuPersp = null;
   }
 
   // R41: 지금 쓸 GPU 프레임(합성기 + 프레임 판). 잃었으면 CPU 로 영구 전환.
@@ -514,6 +522,8 @@ export function createRenderEngine(opts = {}) {
           doc, P: pl.P, t3, A, view, pool: rctx.pool,
           alpha: totalAlpha, blend: layer.blend,
           drawFlat: (fc) => _drawLeafAt(fc, flatLayer, type, sTr, 1, rctx),
+          // R48: GPU 미리보기 — 출력 판에 보통 섞기로 얹을 때만(그룹 안·섞기 모드·가리기 중간 캔버스는 CPU)
+          gpu: (rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null,
         });
         return;
       }

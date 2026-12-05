@@ -87,6 +87,30 @@ export function makeScenes(mk, { createDoc, createLayer, effects }) {
   return scenes;
 }
 
+// ── D(R48): 3D 장면 — 배경(2D) + 3D 카드 5장(깊이·X/Y 회전 움직임) + 3D 카메라 돌기. makeScenes 와 따로(기존 측정·테스트 그대로).
+export function make3DScene(mk, { createDoc, createLayer }) {
+  const FC = 60, FPS = 30;
+  const doc = createDoc({ width: 1920, height: 1080, fps: FPS, frameCount: FC });
+  const bmps = { bg: _bg(mk) };
+  const add = (l) => { doc.layers[l.id] = l; doc.order.push(l.id); return l; };
+  const bg = createLayer('image', { name: '배경', assetId: 'bg' }); bg.transform.x.value = 960; bg.transform.y.value = 540; bg.transform.scale.value = 1.1; add(bg);
+  for (let i = 0; i < 5; i++) {
+    const id = 'ch' + i; bmps[id] = _chara(mk, i * 60);
+    const l = createLayer('image', { name: '카드' + i, assetId: id });
+    l.transform.x.value = 360 + i * 300; l.transform.y.value = 560;
+    l.threeD = true;
+    l.transform.z = { value: 0, keys: [_key(0, (i - 2) * 120), _key(FC - 1, (2 - i) * 120)] };
+    l.transform.rotationX = { value: 0, keys: [_key(0, -10), _key(FC - 1, 10)] };
+    l.transform.rotationY = { value: 0, keys: [_key(0, -30 + i * 15), _key(FC - 1, 30 - i * 15)] };
+    add(l);
+  }
+  const d = 1920 * 1.3889;
+  doc.camera3d = { on: true, space3d: true,
+    px: { value: 960, keys: [_key(0, 700), _key(FC - 1, 1220)] }, py: { value: 400, keys: [] }, pz: { value: -d, keys: [] },
+    tx: { value: 960, keys: [] }, ty: { value: 540, keys: [] }, tz: { value: 0, keys: [] }, fov: { value: 39.6, keys: [] } };
+  return { name: 'D 3D 장면', doc, assets: { getBitmap: (id) => bmps[id] ?? null, getAnimFrames: () => null } };
+}
+
 // 한 장면을 재기: 앞 3프레임은 데우기(캐시 채움), 그다음 frames 장의 평균. 종류별 시간도 함께.
 export async function measureScene(createRenderEngine, mk, scene, { effects, scale = 1, frames = 30, readFrequently, renderer } = {}) {
   const eng = createRenderEngine({ createCanvas: mk, effects, assets: scene.assets, readFrequently, renderer });

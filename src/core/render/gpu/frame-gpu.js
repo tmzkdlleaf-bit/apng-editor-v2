@@ -139,6 +139,48 @@ void main() {
   o = floor(s / 256.0) / 255.0;   // 2D 캔버스 축소: 네 값 합 / 4 를 버림(R42 에서 픽셀로 맞춤)
 }`;
 
+// R48 3D 레이어 원근 — persp.js CPU 샘플링과 같은 식을 출력 픽셀마다:
+//   출력 픽셀 → 평평한 판 F 픽셀(동차 M), 카메라 앞인지(N 셋째 줄·깊이 줄), 네 점 쌍선형(곱하지 않은 색을 알파로 가중),
+//   Uint8Clamped 처럼 짝수 반올림 → putImageData 의 미리 곱하기(Skia: (v + 128 + ((v + 128) >> 8)) >> 8) → 불투명도 얹기(R42 식).
+//   F 는 곱하지 않은 값으로 올린다(getImageData 와 같은 값).
+const FS_PERSP = `#version 300 es
+precision highp float;
+uniform sampler2D uBack; uniform sampler2D uF;
+uniform ivec2 uFSize; uniform vec4 uR;
+uniform vec3 uM0; uniform vec3 uM1; uniform vec3 uM2; uniform vec3 uN2; uniform vec3 uWr;
+uniform vec2 uOf; uniform float uAlpha;
+out vec4 o;
+vec4 f8(vec4 v) { return floor(v * 255.0 + 0.5); }
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 d = f8(texelFetch(uBack, ip, 0));
+  o = d / 255.0;
+  vec3 q = vec3(gl_FragCoord.xy, 1.0);
+  float hz = dot(uM2, q), qz = dot(uN2, q), ww = dot(uWr, q);
+  if (hz == 0.0 || qz == 0.0 || !(ww / qz > 1e-3)) return;
+  float sx = dot(uM0, q) / hz - uOf.x, sy = dot(uM1, q) / hz - uOf.y;
+  float fw = float(uFSize.x), fh = float(uFSize.y);
+  if (sx <= -1.0 || sy <= -1.0 || sx >= fw || sy >= fh) return;
+  float x0 = floor(sx), y0 = floor(sy), tx = sx - x0, ty = sy - y0;
+  ivec2 i0 = ivec2(int(x0), int(y0));
+  bool inX0 = x0 >= 0.0, inX1 = x0 + 1.0 < fw, inY0 = y0 >= 0.0, inY1 = y0 + 1.0 < fh;
+  vec3 c = vec3(0.0); float sa = 0.0;
+  if (inX0 && inY0) { vec4 t = f8(texelFetch(uF, i0, 0)); float a = t.a * (1.0 - tx) * (1.0 - ty); c += t.rgb * a; sa += a; }
+  if (inX1 && inY0) { vec4 t = f8(texelFetch(uF, i0 + ivec2(1, 0), 0)); float a = t.a * tx * (1.0 - ty); c += t.rgb * a; sa += a; }
+  if (inX0 && inY1) { vec4 t = f8(texelFetch(uF, i0 + ivec2(0, 1), 0)); float a = t.a * (1.0 - tx) * ty; c += t.rgb * a; sa += a; }
+  if (inX1 && inY1) { vec4 t = f8(texelFetch(uF, i0 + ivec2(1, 1), 0)); float a = t.a * tx * ty; c += t.rgb * a; sa += a; }
+  if (sa <= 0.0) return;
+  vec3 u = roundEven(clamp(c / sa, 0.0, 255.0));
+  float a8 = roundEven(clamp(sa, 0.0, 255.0));
+  if (a8 <= 0.0) return;
+  vec3 pm = u * a8 + 128.0;
+  vec4 C = vec4(floor((pm + floor(pm / 256.0)) / 256.0), a8);
+  vec4 r;
+  if (uAlpha >= 255.0) r = C + floor(d * (256.0 - C.a) / 256.0);
+  else { float ap = floor(C.a * (uAlpha + 1.0) / 255.0); r = floor((C * (uAlpha + 1.0) + d * (256.0 - ap)) / 256.0); }
+  o = min(r, 255.0) / 255.0;
+}`;
+
 const BLEND_ID = { multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'hard-light': 8, difference: 10, exclusion: 11 };
 export function gpuBlendSupported(mode) { return !mode || mode === 'normal' || mode in BLEND_ID; }
 
@@ -227,6 +269,8 @@ export function createGpuFrame(gl, texPool, canvas) {
   const progSmall = createProgram(gl, VS_FULL, FS_SMALL);
   const _named = new Map();   // R42 효과 재료 텍스처(이름별, 크기가 같으면 다시 씀)
   const progAdj = createProgram(gl, VS_FULL, FS_ADJUST);
+  const progPersp = createProgram(gl, VS_FULL, FS_PERSP);   // R48
+  let _persps = 0;
   const loc = (p, n) => gl.getUniformLocation(p, n);
   const vao = gl.createVertexArray(), vbuf = gl.createBuffer();
   gl.bindVertexArray(vao);
@@ -495,9 +539,43 @@ export function createGpuFrame(gl, texPool, canvas) {
     curIsA = !curIsA; stale = 'full';
   }
 
+  // R48 3D 레이어 원근: plan = persp.js perspPlan 결과(F 캔버스 + 행렬 + 출력 범위), alpha = 불투명도(0..1).
+  //   F 텍스처는 256 단위로 올린 크기로 빌린다(애니메이션 중 크기가 매 프레임 달라도 풀이 커지지 않게).
+  function persp(plan, alpha) {
+    const { F, fw, fh, fx0, fy0, M, N, Wrow, ox0, oy0, ox1, oy1 } = plan;
+    const bw = Math.ceil(fw / 256) * 256, bh = Math.ceil(fh / 256) * 256;
+    const ft = texPool.borrow(bw, bh);
+    gl.bindTexture(gl.TEXTURE_2D, ft.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);   // 곱하지 않은 값(getImageData 와 같게)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, F);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    _ups++; _persps++;
+    drawInto([ox0, oy0, ox1, oy1], (back) => {
+      gl.disable(gl.BLEND);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(ox0, oy0, ox1 - ox0, oy1 - oy0);
+      gl.useProgram(progPersp);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, back); gl.uniform1i(loc(progPersp, 'uBack'), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, ft.tex); gl.uniform1i(loc(progPersp, 'uF'), 1);
+      gl.uniform2i(loc(progPersp, 'uFSize'), fw, fh);
+      gl.uniform3f(loc(progPersp, 'uM0'), M[0], M[1], M[2]);
+      gl.uniform3f(loc(progPersp, 'uM1'), M[3], M[4], M[5]);
+      gl.uniform3f(loc(progPersp, 'uM2'), M[6], M[7], M[8]);
+      gl.uniform3f(loc(progPersp, 'uN2'), N[6], N[7], N[8]);
+      gl.uniform3f(loc(progPersp, 'uWr'), Wrow[0], Wrow[1], Wrow[2]);
+      gl.uniform2f(loc(progPersp, 'uOf'), fx0 + 0.5, fy0 + 0.5);
+      gl.uniform1f(loc(progPersp, 'uAlpha'), Math.round(Math.max(0, Math.min(1, alpha)) * 255));
+      _quad(progPersp, false);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.activeTexture(gl.TEXTURE0);
+    });
+    texPool.release(ft);
+  }
+
   // 시간 재기 전용: 앞선 GPU 명령이 끝날 때까지 기다린다(1픽셀 읽기). 결과 픽셀은 바뀌지 않는다.
   const _px = new Uint8Array(4);
   function sync() { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, _px); }
-  function stats() { return { uploads: _ups, adjusts: _adj, blends: _blends, presents: _presents, posts: _posts }; }
-  return { begin, drawInto, effectBegin, effectSmall, effectFinish, effectPost, compositeCanvas, replaceFromCanvas, adjust, present, sync, stats, dispose, size: () => [W, H] };
+  function stats() { return { uploads: _ups, adjusts: _adj, blends: _blends, presents: _presents, posts: _posts, persps: _persps }; }
+  return { begin, drawInto, effectBegin, effectSmall, effectFinish, effectPost, compositeCanvas, replaceFromCanvas, persp, adjust, present, sync, stats, dispose, size: () => [W, H] };
 }

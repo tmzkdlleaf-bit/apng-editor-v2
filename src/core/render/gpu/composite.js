@@ -256,7 +256,7 @@ export function createGpuCompositor(createCanvas) {
   function end() { gl.bindVertexArray(null); return canvas; }
 
   function isLost() { return lost || gl.isContextLost?.(); }
-  function stats() { return { uploads: _uploads, draws: _draws, runs: _runs, textures: _tex.size, texPx: _texPx }; }
+  function stats() { return { uploads: _uploads, draws: _draws, runs: _runs, textures: _tex.size, texPx: _texPx, created: texPool.stats().created }; }   // R48: created = 풀이 만든 텍스처 수
   function dispose() {
     for (const e of _tex.values()) texPool.release(e.t);
     _tex.clear(); _texPx = 0;

@@ -11,15 +11,16 @@ import { blendToComposite } from './blend.js';
 
 const MAX_F = 2;   // 평평한 판 F 는 출력의 가로·세로 2배까지만(지평선 근처가 끝없이 커지는 것 막기)
 
-// drawFlat(fctx): F 에 레이어를 2D 로 그리는 함수(fctx 는 이미 '출력 픽셀 − F 원점' 변형이 걸려 있음, 불투명도 1·보통 섞기)
-export function drawPerspective(outputCtx, opts) {
-  const { doc, P, t3, A, drawFlat, alpha, blend, pool } = opts;
+// 원근 준비(R48 에서 CPU·GPU 가 나눠 쓰게 떼어 냄): 행렬, F 범위, F 에 평평하게 그리기, 그려질 출력 범위.
+//   돌려주는 것: { F, fw, fh, fx0, fy0, M, N, Wrow, ox0, oy0, ox1, oy1 } | null(그릴 것 없음). F 는 호출한 쪽이 풀에 돌려준다.
+export function perspPlan(outputCtx, opts) {
+  const { doc, P, t3, A, drawFlat, pool } = opts;
   const view = opts.view ?? viewFor(doc, 0);   // R46: 3D 카메라 시점(없으면 기본 시점)
   const canvas = outputCtx.canvas;
   const W = canvas.width, Hh = canvas.height;
   const Hm = planeHomography(P, t3, view.C, view);
   const Hinv = inv3(Hm), Ainv = inv3(A);
-  if (!Hinv || !Ainv) return;
+  if (!Hinv || !Ainv) return null;
   const N = mul3(Hinv, Ainv);                 // 출력 픽셀 → 판 위 점(문서, 동차)
   const M = mul3(A, N);                       // 출력 픽셀 → F 픽셀(동차)
   const Dr = planeDepthRow(P, t3, view);
@@ -49,15 +50,6 @@ export function drawPerspective(outputCtx, opts) {
   fx1 = Math.ceil(Math.min(W + capX, fx1)); fy1 = Math.ceil(Math.min(Hh + capY, fy1));
   const fw = Math.max(1, fx1 - fx0), fh = Math.max(1, fy1 - fy0);
 
-  const F = pool.borrow(fw, fh);
-  const fc = F.getContext('2d');
-  const T = outputCtx.getTransform();
-  fc.setTransform(T.a, T.b, T.c, T.d, T.e - fx0, T.f - fy0);
-  fc.globalAlpha = 1; fc.globalCompositeOperation = 'source-over';
-  drawFlat(fc);
-  fc.setTransform(1, 0, 0, 1, 0, 0);
-  const src = fc.getImageData(0, 0, fw, fh).data;
-
   // 그려질 출력 범위: F 사각형(그림이 있을 수 있는 곳)을 화면으로 옮긴 범위. 카메라 뒤가 섞이면 출력 전체.
   const G = inv3(M);
   let ox0 = 0, oy0 = 0, ox1 = W, oy1 = Hh;
@@ -68,8 +60,32 @@ export function drawPerspective(outputCtx, opts) {
       ox1 = Math.min(W, Math.ceil(Math.max(...pts.map((p) => p.x)))); oy1 = Math.min(Hh, Math.ceil(Math.max(...pts.map((p) => p.y))));
     }
   }
+  if (ox1 - ox0 <= 0 || oy1 - oy0 <= 0) return null;
+
+  const F = pool.borrow(fw, fh);
+  const fc = F.getContext('2d');
+  const T = outputCtx.getTransform();
+  fc.setTransform(T.a, T.b, T.c, T.d, T.e - fx0, T.f - fy0);
+  fc.globalAlpha = 1; fc.globalCompositeOperation = 'source-over';
+  drawFlat(fc);
+  fc.setTransform(1, 0, 0, 1, 0, 0);
+  return { F, fw, fh, fx0, fy0, M, N, Wrow, ox0, oy0, ox1, oy1 };
+}
+
+// drawFlat(fctx): F 에 레이어를 2D 로 그리는 함수(fctx 는 이미 '출력 픽셀 − F 원점' 변형이 걸려 있음, 불투명도 1·보통 섞기)
+//   R48: opts.gpu(plan, alpha) 가 있으면 F 만 만들고 샘플링·얹기는 GPU 에 맡긴다(true 를 돌려주면 끝).
+export function drawPerspective(outputCtx, opts) {
+  const { alpha, blend, pool } = opts;
+  const plan = perspPlan(outputCtx, opts);
+  if (!plan) return;
+  if (opts.gpu) {
+    let done = false;
+    try { done = opts.gpu(plan, alpha); } finally { if (done) pool.release(plan.F); }
+    if (done) return;
+  }
+  const { F, fw, fh, fx0, fy0, M, N, Wrow, ox0, oy0, ox1, oy1 } = plan;
+  const src = F.getContext('2d').getImageData(0, 0, fw, fh).data;
   const ow = ox1 - ox0, oh = oy1 - oy0;
-  if (ow <= 0 || oh <= 0) { pool.release(F); return; }
 
   const O = pool.borrow(ow, oh);
   const oc = O.getContext('2d');
