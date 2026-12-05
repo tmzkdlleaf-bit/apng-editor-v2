@@ -5,6 +5,7 @@ import { composeTransforms, applyCamera, cameraScreenTr } from './matrix.js';
 import { is3D, viewFor, isDefaultView, mul3, fromAffine, isIdentityAff, localAff, space3DOn, planeLin } from '../anim/three-d.js';
 import { evalLights, hasLights, litLayer, shadowsActive, materialOf } from '../anim/lights.js';
 import { makeLighter } from './lighting.js';
+import { flatLocalRect, flatOutputRect } from './flat-bounds.js';
 import { innerFrame, groupHidden } from '../anim/time.js';
 import { plane3D, depthOrder } from '../anim/space3d.js';
 import { drawPerspective } from './persp.js';
@@ -46,6 +47,8 @@ const _GPU_BLEND_TYPES = new Set(['image', 'anim', 'effect', 'group']);
 
 export function createRenderEngine(opts = {}) {
   const { createCanvas, effects, assets, motions, maxCachePx, renderer, readFrequently } = opts;
+  // R50: fullFlat = 3D 판 줄이기를 끈다(시험·측정에서 예전 방식과 비교할 때만). 그림 결과는 같다.
+  const fullFlat = !!opts.fullFlat;
   // R38: 시간 재기(기본 꺼짐). 켜면 레이어마다 "자기 시간"(자식 제외)을 종류·효과별로 모은다. 그림 결과는 같다.
   let _profile = opts.profile ? _newProfile() : null;
   const _pstack = [];
@@ -583,6 +586,8 @@ export function createRenderEngine(opts = {}) {
           doc, P: pl.P, t3, A, view, pool: rctx.pool,
           alpha: totalAlpha, blend: layer.blend,
           drawFlat: (fc) => _drawLeafAt(fc, flatLayer, type, sTr, 1, rctx),
+          // R50: 그림이 차지하는 출력 범위(알 때만) — 판을 그만큼만
+          flatRect: fullFlat ? null : (() => { const lr = flatLocalRect(flatLayer, sTr, rctx); return lr ? flatOutputRect(lr, sTr, T) : null; })(),
           // R48: GPU 미리보기 — 출력 판에 보통 섞기로 얹을 때만(그룹 안·섞기 모드·가리기 중간 캔버스는 CPU)
           // R49: 조명을 받는 레이어는 아직 CPU(셰이더에 조명 없음)
           gpu: (!lit && rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null,
@@ -701,8 +706,9 @@ export function createRenderEngine(opts = {}) {
   }
 
   function stats() {
-    const { maxBorrowW, maxBorrowH } = pool.getBorrowStats();
+    const { maxBorrowW, maxBorrowH, borrowPx } = pool.getBorrowStats();
     return {
+      borrowPx,          // R50: 마지막 프레임에 빌린 캔버스 넓이 합
       renders:    _totalRenders,
       cacheHits:  _totalHits,
       cacheMisses: _totalMisses,

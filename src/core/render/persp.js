@@ -48,6 +48,12 @@ export function perspPlan(outputCtx, opts) {
   const capX = W * (MAX_F - 1) / 2, capY = Hh * (MAX_F - 1) / 2;
   fx0 = Math.floor(Math.max(-capX, fx0)); fy0 = Math.floor(Math.max(-capY, fy0));
   fx1 = Math.ceil(Math.min(W + capX, fx1)); fy1 = Math.ceil(Math.min(Hh + capY, fy1));
+  // R50: 평평한 그림이 차지하는 범위를 알면 그 안으로만(그 밖은 어차피 투명 — 결과 같음, 그리기·읽기·올리기가 줄어든다)
+  const fr = opts.flatRect;
+  if (fr) {
+    fx0 = Math.max(fx0, fr.x0); fy0 = Math.max(fy0, fr.y0); fx1 = Math.min(fx1, fr.x1); fy1 = Math.min(fy1, fr.y1);
+    if (fx1 <= fx0 || fy1 <= fy0) return null;
+  }
   const fw = Math.max(1, fx1 - fx0), fh = Math.max(1, fy1 - fy0);
 
   // 그려질 출력 범위: F 사각형(그림이 있을 수 있는 곳)을 화면으로 옮긴 범위. 카메라 뒤가 섞이면 출력 전체.
@@ -94,7 +100,6 @@ export function drawPerspective(outputCtx, opts) {
   let any = false;
   // 한 줄 안에서는 분자·분모가 x 에 대해 1차식 → 더하기로만 나아간다.
   const m0 = M[0], m3 = M[3], m6 = M[6], n6 = N[6], w0 = Wrow[0];
-  const ofx = fx0 + 0.5, ofy = fy0 + 0.5;
   // R49: 조명 — 밝기를 곱한다(조명이 없으면 opts.lighter 없음 = 예전 그대로).
   const lighter = opts.lighter ?? null, lin = opts.lin ?? null;
   const LC = lighter?.constant ?? null, LA = (lighter && !LC) ? lighter.at : null;
@@ -108,22 +113,25 @@ export function drawPerspective(outputCtx, opts) {
     }
     dst[o] = dst[o] * r[0]; dst[o + 1] = dst[o + 1] * r[1]; dst[o + 2] = dst[o + 2] * r[2];
   };
+  // R50: 픽셀마다 식을 바로 계산하고(더해 가기 아님), 판 위치는 정수로만 뺀다 — 판·출력 범위를 어떻게 잡아도 같은 값.
+  const m1 = M[1], m2 = M[2], m4 = M[4], m5 = M[5], m7 = M[7], m8 = M[8];
+  const n1 = N[1], n2 = N[2], n4 = N[4], n5 = N[5], n7 = N[7], n8 = N[8];
+  const w1 = Wrow[1], w2 = Wrow[2];
   for (let y = 0; y < oh; y++) {
-    const py = oy0 + y + 0.5, px0 = ox0 + 0.5;
-    let nx = m0 * px0 + M[1] * py + M[2];
-    let ny = m3 * px0 + M[4] * py + M[5];
-    let hz = m6 * px0 + M[7] * py + M[8];
-    let qz = n6 * px0 + N[7] * py + N[8];
-    let ww = w0 * px0 + Wrow[1] * py + Wrow[2];
-    let nqx = n0 * px0 + N[1] * py + N[2], nqy = n3 * px0 + N[4] * py + N[5];
+    const py = oy0 + y + 0.5;
+    const rx = m1 * py + m2, ry = m4 * py + m5, rh = m7 * py + m8, rq = n7 * py + n8, rw = w1 * py + w2;
+    const rqx = n1 * py + n2, rqy = n4 * py + n5;
     let o = y * ow * 4;
-    for (let x = 0; x < ow; x++, nx += m0, ny += m3, hz += m6, qz += n6, ww += w0, nqx += n0, nqy += n3, o += 4) {
+    for (let x = 0; x < ow; x++, o += 4) {
+      const px = ox0 + x + 0.5;
+      const hz = m6 * px + rh, qz = n6 * px + rq, ww = w0 * px + rw;
       if (hz === 0 || qz === 0 || !(ww / qz > 1e-3)) continue;
-      const sx = nx / hz - ofx;
-      const sy = ny / hz - ofy;
-      if (sx <= -1 || sy <= -1 || sx >= fw || sy >= fh) continue;
-      const x0 = Math.floor(sx), y0 = Math.floor(sy);
-      const tx = sx - x0, ty = sy - y0;
+      const nqx = n0 * px + rqx, nqy = n3 * px + rqy;
+      const ax = (m0 * px + rx) / hz - 0.5, ay = (m3 * px + ry) / hz - 0.5;   // 판 좌표(문서 출력 픽셀, 판 원점 빼기 전)
+      const fxa = Math.floor(ax), fya = Math.floor(ay);
+      const x0 = fxa - fx0, y0 = fya - fy0;
+      if (x0 < -1 || y0 < -1 || x0 >= fw || y0 >= fh) continue;
+      const tx = ax - fxa, ty = ay - fya;
       const i00 = (y0 * fw + x0) * 4;
       const inX0 = x0 >= 0, inX1 = x0 + 1 < fw, inY0 = y0 >= 0, inY1 = y0 + 1 < fh;
       // 빠른 길: 네 점이 모두 안쪽이고 완전히 불투명하면 알파 가중 없이 섞는다(결과는 같은 식).

@@ -158,10 +158,12 @@ void main() {
   vec3 q = vec3(gl_FragCoord.xy, 1.0);
   float hz = dot(uM2, q), qz = dot(uN2, q), ww = dot(uWr, q);
   if (hz == 0.0 || qz == 0.0 || !(ww / qz > 1e-3)) return;
-  float sx = dot(uM0, q) / hz - uOf.x, sy = dot(uM1, q) / hz - uOf.y;
+  // R50: 판 원점은 정수로만 뺀다(판 범위를 어떻게 잡아도 같은 값)
+  float ax = dot(uM0, q) / hz - 0.5, ay = dot(uM1, q) / hz - 0.5;
+  float fxa = floor(ax), fya = floor(ay), tx = ax - fxa, ty = ay - fya;
   float fw = float(uFSize.x), fh = float(uFSize.y);
-  if (sx <= -1.0 || sy <= -1.0 || sx >= fw || sy >= fh) return;
-  float x0 = floor(sx), y0 = floor(sy), tx = sx - x0, ty = sy - y0;
+  float x0 = fxa - uOf.x, y0 = fya - uOf.y;
+  if (x0 < -1.0 || y0 < -1.0 || x0 >= fw || y0 >= fh) return;
   ivec2 i0 = ivec2(int(x0), int(y0));
   bool inX0 = x0 >= 0.0, inX1 = x0 + 1.0 < fw, inY0 = y0 >= 0.0, inY1 = y0 + 1.0 < fh;
   vec3 c = vec3(0.0); float sa = 0.0;
@@ -564,7 +566,7 @@ export function createGpuFrame(gl, texPool, canvas) {
       gl.uniform3f(loc(progPersp, 'uM2'), M[6], M[7], M[8]);
       gl.uniform3f(loc(progPersp, 'uN2'), N[6], N[7], N[8]);
       gl.uniform3f(loc(progPersp, 'uWr'), Wrow[0], Wrow[1], Wrow[2]);
-      gl.uniform2f(loc(progPersp, 'uOf'), fx0 + 0.5, fy0 + 0.5);
+      gl.uniform2f(loc(progPersp, 'uOf'), fx0, fy0);   // R50: 판 원점(정수)
       gl.uniform1f(loc(progPersp, 'uAlpha'), Math.round(Math.max(0, Math.min(1, alpha)) * 255));
       _quad(progPersp, false);
       gl.disable(gl.SCISSOR_TEST);

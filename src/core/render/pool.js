@@ -21,6 +21,7 @@ export function createPool(createCanvas, maxPoolPx = DEFAULT_MAX_PX, poolOpts = 
   let _tick       = 0;
   let _freed      = 0;   // 지금까지 놓은 캔버스 수(통계·테스트용)
   let _maxBorrowW = 0;
+  let _borrowPx = 0;   // R50: 한 프레임에 빌린 캔버스 넓이 합(측정용)
   let _maxBorrowH = 0;
 
   // 캔버스 메모리를 바로 놓는다. 크기 0 이 안 되는 환경이면 조용히 넘어간다(브라우저가 나중에 치운다).
@@ -30,6 +31,7 @@ export function createPool(createCanvas, maxPoolPx = DEFAULT_MAX_PX, poolOpts = 
   }
 
   function borrow(w, h) {
+    _borrowPx += w * h;
     if (w > _maxBorrowW) _maxBorrowW = w;
     if (h > _maxBorrowH) _maxBorrowH = h;
 
@@ -103,8 +105,8 @@ export function createPool(createCanvas, maxPoolPx = DEFAULT_MAX_PX, poolOpts = 
   function getSlotCount() { return _slots.size; }
   function getFreedCount() { return _freed; }
 
-  function resetBorrowStats() { _maxBorrowW = 0; _maxBorrowH = 0; }
-  function getBorrowStats()   { return { maxBorrowW: _maxBorrowW, maxBorrowH: _maxBorrowH }; }
+  function resetBorrowStats() { _maxBorrowW = 0; _maxBorrowH = 0; _borrowPx = 0; }
+  function getBorrowStats()   { return { maxBorrowW: _maxBorrowW, maxBorrowH: _maxBorrowH, borrowPx: _borrowPx }; }
 
   return { borrow, release, tick, clear, getTotalPx, getMaxPx, getSlotCount, getFreedCount, resetBorrowStats, getBorrowStats };
 }
