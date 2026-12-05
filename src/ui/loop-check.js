@@ -4,7 +4,8 @@ import { checkLoopSeam, animSeamFix } from '../core/anim/seam.js';
 import { getEffect } from '../effects/registry.js';
 import motionRegistry from '../motions/registry.js';
 
-const PROP_KO = { x: 'X', y: 'Y', scale: '크기', scaleX: '가로', scaleY: '세로', rotation: '회전', alpha: '투명도', zoom: '줌' };
+const PROP_KO = { x: 'X', y: 'Y', scale: '크기', scaleX: '가로', scaleY: '세로', rotation: '회전', alpha: '투명도', zoom: '줌',
+  '3d.px': '3D 위치 X', '3d.py': '3D 위치 Y', '3d.pz': '3D 위치 Z', '3d.tx': '바라보는 점 X', '3d.ty': '바라보는 점 Y', '3d.tz': '바라보는 점 Z', '3d.fov': '화각' };
 const TEXT_KO = { reveal: '타자기', charAnim: '글자 애니' };
 
 let _open = null;

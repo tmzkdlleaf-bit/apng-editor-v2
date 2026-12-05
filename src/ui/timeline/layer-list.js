@@ -44,7 +44,7 @@ export function initLayerList(containerEl, store, editorState, deps = {}) {
   const camBtn = document.createElement('button');
   camBtn.className = 'tl-cam-btn';
   camBtn.textContent = '카메라';
-  camBtn.title = '카메라 편집(X·Y·줌 키프레임)';
+  camBtn.title = '카메라 편집(화면 카메라·3D 카메라)';
   camBtn.addEventListener('click', () => {
     const on = !editorState.get().cameraActive;
     editorState.set({ cameraActive: on, ...(on ? { selection: [] } : {}) });

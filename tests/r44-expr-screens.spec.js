@@ -24,7 +24,7 @@ for (const theme of ['light', 'dark']) {
       window.__store.apply({ type: 'setExpr', id: imgs[imgs.length - 2], path: 'transform.y', expr: { on: true, src: 'wiggle(2, 10)' } });
       window.__editorState.set({ cameraActive: true, selection: [], f: 4 });
     });
-    await page.locator('.expr-btn[aria-label="카메라 줌 식 편집"]').click();
+    await page.locator('.expr-btn[aria-label="화면 카메라 줌 식 편집"]').click();
     const ta = page.locator('.expr-panel:not([hidden]) textarea.expr-input').first();
     await ta.fill('1 + sin(time * 2) * 0.05');
     await ta.press('Control+Enter');

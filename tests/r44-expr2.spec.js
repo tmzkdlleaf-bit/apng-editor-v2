@@ -132,7 +132,7 @@ test.describe('R44 익스프레션 보강', () => {
     await expect(badge).toHaveAttribute('title', '식이 있는 값: 회전');
     // 카메라: 머리 칸 "카메라" → 카메라 섹션의 줌 식
     await page.evaluate(() => window.__editorState.set({ cameraActive: true, selection: [] }));
-    const camBtn = page.locator('.expr-btn[aria-label="카메라 줌 식 편집"]');
+    const camBtn = page.locator('.expr-btn[aria-label="화면 카메라 줌 식 편집"]');
     await camBtn.click();
     const ta = page.locator('.expr-panel:not([hidden]) textarea.expr-input').first();
     await ta.fill('1 + frame / 100');

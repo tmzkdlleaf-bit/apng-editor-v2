@@ -8,6 +8,7 @@ import { initPathEdit } from './path-edit.js';
 import { initEffectCoordEdit } from './effect-coord.js';
 import { initMaskEdit } from './mask-edit.js';
 import { initToolExtras } from './tool-extras.js';
+import { initOrbitTool } from './orbit.js';
 import { createAssets } from '../assets.js';
 import { effects as effectsRegistry } from '../../effects/registry.js';
 import motionRegistry from '../../motions/registry.js';
@@ -411,6 +412,7 @@ export function initStage(containerEl, store, editorState) {
   const effectCoordEdit = initEffectCoordEdit(overlayCanvas, store, editorState);
   const maskEdit = initMaskEdit(overlayCanvas, store, editorState, () => assets);
   const toolExtras = initToolExtras(overlayCanvas, store, editorState);
+  const orbitTool = initOrbitTool(overlayCanvas, store, editorState);   // R46: 3D 카메라 궤도
 
   store.subscribe({ any: true }, () => {
     _docEpoch++;            // 온니언 캐시 무효화

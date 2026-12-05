@@ -6,7 +6,7 @@
 //
 //   A = 문서 → 출력 픽셀(아핀: 캔버스 변형 × 렌더 배율 × 화면 카메라), H = 판 → 화면(문서, 원근)
 //   출력 픽셀 o 의 판 위 점(F 픽셀) = A · H⁻¹ · A⁻¹ · o,  카메라 앞인지: (판 깊이 행 · H⁻¹ · A⁻¹ · o) / 동차 z > 0
-import { planeHomography, planeDepthRow, focalLength, mul3, inv3, apply3 } from '../anim/three-d.js';
+import { planeHomography, planeDepthRow, viewFor, mul3, inv3, apply3 } from '../anim/three-d.js';
 import { blendToComposite } from './blend.js';
 
 const MAX_F = 2;   // 평평한 판 F 는 출력의 가로·세로 2배까지만(지평선 근처가 끝없이 커지는 것 막기)
@@ -14,16 +14,15 @@ const MAX_F = 2;   // 평평한 판 F 는 출력의 가로·세로 2배까지만
 // drawFlat(fctx): F 에 레이어를 2D 로 그리는 함수(fctx 는 이미 '출력 픽셀 − F 원점' 변형이 걸려 있음, 불투명도 1·보통 섞기)
 export function drawPerspective(outputCtx, opts) {
   const { doc, P, t3, A, drawFlat, alpha, blend, pool } = opts;
+  const view = opts.view ?? viewFor(doc, 0);   // R46: 3D 카메라 시점(없으면 기본 시점)
   const canvas = outputCtx.canvas;
   const W = canvas.width, Hh = canvas.height;
-  const C = { x: (doc.meta.width ?? 0) / 2, y: (doc.meta.height ?? 0) / 2 };
-  const d = focalLength(doc);
-  const Hm = planeHomography(P, t3, C, d);
+  const Hm = planeHomography(P, t3, view.C, view);
   const Hinv = inv3(Hm), Ainv = inv3(A);
   if (!Hinv || !Ainv) return;
   const N = mul3(Hinv, Ainv);                 // 출력 픽셀 → 판 위 점(문서, 동차)
   const M = mul3(A, N);                       // 출력 픽셀 → F 픽셀(동차)
-  const Dr = planeDepthRow(P, t3, d);
+  const Dr = planeDepthRow(P, t3, view);
   const Wrow = [                              // 출력 픽셀 → 깊이 w(동차; 나누기 전)
     Dr[0] * N[0] + Dr[1] * N[3] + Dr[2] * N[6],
     Dr[0] * N[1] + Dr[1] * N[4] + Dr[2] * N[7],

@@ -38,6 +38,10 @@ export function camKeyFrames(doc) {
   for (const k of ['x', 'y', 'zoom']) {
     for (const kf of (doc.camera?.[k]?.keys ?? [])) set.add(kf.f);
   }
+  // R46: 3D 카메라 키
+  for (const k of ['px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov']) {
+    for (const kf of (doc.camera3d?.[k]?.keys ?? [])) set.add(kf.f);
+  }
   return set;
 }
 

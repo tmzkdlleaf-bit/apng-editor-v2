@@ -17,7 +17,7 @@ const PROPS = [
 ];
 
 export function createCameraSection(store, editorState) {
-  const { section, body } = makeSectionShell('카메라', false);
+  const { section, body } = makeSectionShell('화면 카메라', false);
   let _batch = false;
 
   const fields = {}; const diamonds = {}; const exprBtns = {};
@@ -29,7 +29,7 @@ export function createCameraSection(store, editorState) {
     const f = createNumberField({
       label: pd.label, min: pd.min, max: pd.max, step: pd.step, unit: pd.key === 'zoom' ? '%' : '',
       defaultValue: pd.def,
-      onBegin() { if (_batch) return; _batch = true; store.begin('카메라'); },
+      onBegin() { if (_batch) return; _batch = true; store.begin('화면 카메라'); },
       onChange(v) { if (_batch) _set(pd.key, v / (pd.mul ?? 1)); },
       onCommit() { _batch = false; store.commit(); },
       onCancel() { _batch = false; store.cancel(); },
@@ -43,9 +43,9 @@ export function createCameraSection(store, editorState) {
     dia.addEventListener('click', (e) => { e.stopPropagation(); _toggleKey(pd.key); });
     f.el.appendChild(dia);
     diamonds[pd.key] = dia;
-    const eb = createExprButton({ label: `카메라 ${pd.label}`, onClick: () => {
+    const eb = createExprButton({ label: `화면 카메라 ${pd.label}`, onClick: () => {
       const path = `camera.${pd.key}`, cur = exprPanel.current();
-      if (cur && cur.path === path) exprPanel.close(); else exprPanel.open({ id: null, path, label: `카메라 ${pd.label}` });
+      if (cur && cur.path === path) exprPanel.close(); else exprPanel.open({ id: null, path, label: `화면 카메라 ${pd.label}` });
     } });
     row.appendChild(eb.el);
     exprBtns[pd.key] = { eb, row };

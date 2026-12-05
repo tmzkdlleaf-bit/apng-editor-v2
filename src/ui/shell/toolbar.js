@@ -5,6 +5,8 @@ import { iconMarkup } from '../icons.js';
 // [tool, 아이콘(name 또는 svg 문자열), 툴팁]. svg 는 마스크 도구처럼 아이콘 세트에 없는 것.
 const MASK_RECT = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="10" height="8" rx="1"/></svg>';
 const MASK_ELL  = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="8" rx="5.5" ry="4"/></svg>';
+// R46: 궤도(3D 카메라) — 바라보는 점 둘레를 도는 모양
+const ORBIT     = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="8" rx="6.5" ry="3"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M12.5 4.2l1.6.7-.6 1.6"/></svg>';
 const PEN       = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11 2l3 3-7 7-3.5.5.5-3.5z"/></svg>';
 
 const TOOLS = [
@@ -21,6 +23,7 @@ const TOOLS = [
   { tool: 'shape',       icon: 'type-shape',  tip: '도형' },
   { sep: true },
   { tool: 'motion',      icon: 'tool-motion', tip: '움직이기 (P)' },
+  { tool: 'orbit',       svg: ORBIT,          tip: '3D 카메라 궤도 (끌기: 돌기, Shift: 옮기기, Alt: 다가가기)' },
 ];
 
 export function createToolbar(editorState) {

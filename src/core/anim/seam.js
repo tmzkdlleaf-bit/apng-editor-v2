@@ -1,4 +1,5 @@
 import { evalTransform, evalCamera } from './evaluate.js';
+import { evalCamera3D, CAM3D_KEYS } from './three-d.js';
 import { evalProp } from './prop.js';
 import { localFrame } from './time.js';
 import { frameIndexAtTime } from '../io/anim-decode.js';
@@ -113,6 +114,13 @@ export function checkLoopSeam(doc, motions) {
   for (const prop of ['x', 'y', 'zoom']) {
     if (Math.abs(cam0[prop] - camN[prop]) > 1e-6) {
       issues.push({ layerId: '__camera__', prop, at0: cam0[prop], atEnd: camN[prop] });
+    }
+  }
+  // R46: 3D 카메라(켜져 있을 때만)
+  const c30 = evalCamera3D(doc, 0), c3N = evalCamera3D(doc, frameCount);
+  if (c30 && c3N) {
+    for (const prop of CAM3D_KEYS) {
+      if (Math.abs(c30[prop] - c3N[prop]) > 1e-6) issues.push({ layerId: '__camera__', prop: `3d.${prop}`, at0: c30[prop], atEnd: c3N[prop] });
     }
   }
 

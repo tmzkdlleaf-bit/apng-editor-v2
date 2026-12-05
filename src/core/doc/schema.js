@@ -143,7 +143,7 @@ export function createDoc({
 } = {}) {
   return {
     format:  'apng-editor',
-    version: 13,
+    version: 14,
     meta: {
       width, height, fps, frameCount,
       background: { type: 'transparent' },
@@ -156,6 +156,8 @@ export function createDoc({
       y:    createProp(0),
       zoom: createProp(1),
     },
+    // R46: 3D 카메라(3D 레이어만 본다). 꺼져 있으면 기본 시점. 켤 때 setCamera3D 가 값을 채운다.
+    camera3d: { on: false },
     order:  [],
     layers: {},
     assets: {},

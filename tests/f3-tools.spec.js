@@ -22,7 +22,7 @@ test('F3-7 — 도구 막대(R23c): 선택·손·확대·편집·가리기3·글
   await openApp(page);
   // R23c: 도구 버튼은 캔버스 위가 아니라 메뉴 막대 아래 도구 막대(.toolbar)로 옮겼다.
   const tools = await page.locator('.toolbar [data-tool]').evaluateAll((els) => els.map((e) => e.dataset.tool));
-  expect(tools).toEqual(['select', 'hand', 'zoom', 'edit', 'maskRect', 'maskEllipse', 'pen', 'text', 'shape', 'motion']);
+  expect(tools).toEqual(['select', 'hand', 'zoom', 'edit', 'maskRect', 'maskEllipse', 'pen', 'text', 'shape', 'motion', 'orbit']);
   // 편집 버튼 클릭 → tool edit + active
   await page.click('.toolbar [data-tool="edit"]');
   expect(await page.evaluate(() => window.__editorState.get().tool)).toBe('edit');

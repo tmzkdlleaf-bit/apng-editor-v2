@@ -30,7 +30,7 @@ test.describe('R36 소리 UI', () => {
     const id = await addAudio(page, 1);
     expect(id).toBeTruthy();
     const st = await page.evaluate((id) => { const d = window.__store.get(); const l = d.layers[id]; return { type: l.type, start: l.audio.start, vol: l.audio.volume.value, dur: d.assets[l.assetId].durationMs, ver: d.version }; }, id);
-    expect(st).toEqual({ type: 'audio', start: 0, vol: 1, dur: 1000, ver: 13 });   // R45: 문서 13
+    expect(st).toEqual({ type: 'audio', start: 0, vol: 1, dur: 1000, ver: 14 });   // R46: 문서 14
     await expect(page.locator('[data-section="audio"]')).toBeVisible();
     await expect(page.locator('[data-section="audio"]')).toContainText('1.00초');
     // 소리만 골랐을 때 배치 같은 그림용 칸은 숨김
@@ -117,7 +117,7 @@ test.describe('R36 소리 UI', () => {
       const hasBytes = !!file.assets[l2.assetId]?.data;
       return { type: l2?.type, start: l2?.audio?.start, vol: l2?.audio?.volume?.value, assetType: d2.assets?.[l2?.assetId]?.type, dur: d2.assets?.[l2?.assetId]?.durationMs, ver: d2.version, hasBytes };
     }, id);
-    expect(r).toEqual({ type: 'audio', start: -3, vol: 1, assetType: 'audio/wav', dur: 500, ver: 13, hasBytes: true });   // R45: 문서 13
+    expect(r).toEqual({ type: 'audio', start: -3, vol: 1, assetType: 'audio/wav', dur: 500, ver: 14, hasBytes: true });   // R46: 문서 14
   });
 
   test('복제해도 소리 설정이 따라간다', async ({ page }) => {

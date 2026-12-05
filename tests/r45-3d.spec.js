@@ -142,8 +142,8 @@ test.describe('R45 3D 레이어', () => {
     expect(r.made).toEqual({ on: true, z: { value: 0, keys: [] }, rx: { value: 0, keys: [] }, ry: { value: 0, keys: [] }, group: null });
     expect(r.offKeeps).toBe(25);
     expect(r.back).toEqual({ on: true, ry: 25 });
-    expect(r.ver).toBe(13);
-    expect(r.cur).toBe(13);
+    expect(r.ver).toBe(14);
+    expect(r.cur).toBe(14);
     expect(r.upRy).toBe(25);
     expect(r.undone).toBe(false);
   });

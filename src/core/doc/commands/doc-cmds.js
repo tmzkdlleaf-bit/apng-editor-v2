@@ -1,6 +1,7 @@
 // 문서 설정 명령 — 메타·캔버스 크기·에셋·문서 교체·부품 넣기·세트·카메라 키.
 //   (R23d item 12: commands.js 에서 종류별로 떼어냄, 동작 동일)
 import { _pa, _get } from '../patch.js';
+import { CAM3D_KEYS, defaultCamera3DValues } from '../../anim/three-d.js';
 
 export const docCommands = {
   // R37: 장면 표시 하나 넣기/빼기(그 프레임에 있으면 빼고, 없으면 넣는다).
@@ -49,15 +50,19 @@ export const docCommands = {
         // 카메라 X/Y 는 줌 중심점 — 같이 옮겨야 화면 framing 이 유지된다(줌 1 이면 무해).
         offsetAxis(['camera', 'x'], doc.camera?.x, dx);
         offsetAxis(['camera', 'y'], doc.camera?.y, dy);
+        // R46: 3D 카메라 위치·바라보는 점도 같이 옮긴다(레이어와 같은 거리 유지).
+        for (const [k, dd] of [['px', dx], ['tx', dx], ['py', dy], ['ty', dy]]) offsetAxis(['camera3d', k], doc.camera3d?.[k], dd);
       }
     }
   },
 
   setCameraProp(doc, cmd, patches) {
     // 카메라(doc.camera.x/y/zoom) 값·키프레임. prop 은 { value, keys }.
+    //   R46: cam: '3d' 이면 3D 카메라(doc.camera3d.px … fov).
     const { prop: which, value, f, ease } = cmd;
-    if (!['x', 'y', 'zoom'].includes(which)) return;
-    const propPath = ['camera', which];
+    const root = cmd.cam === '3d' ? 'camera3d' : 'camera';
+    if (!(root === 'camera3d' ? CAM3D_KEYS : ['x', 'y', 'zoom']).includes(which)) return;
+    const propPath = [root, which];
     const prop = _get(doc, propPath);
     if (!prop) return;
     if (f !== undefined) {
@@ -80,10 +85,45 @@ export const docCommands = {
 
   removeCameraKey(doc, cmd, patches) {
     const { prop: which, f } = cmd;
-    if (!['x', 'y', 'zoom'].includes(which)) return;
-    const prop = _get(doc, ['camera', which]);
+    const root = cmd.cam === '3d' ? 'camera3d' : 'camera';
+    if (!(root === 'camera3d' ? CAM3D_KEYS : ['x', 'y', 'zoom']).includes(which)) return;
+    const prop = _get(doc, [root, which]);
     if (!prop?.keys) return;
-    _pa(doc, patches, ['camera', which, 'keys'], prop.keys.filter(k => k.f !== f));
+    _pa(doc, patches, [root, which, 'keys'], prop.keys.filter(k => k.f !== f));
+  },
+
+  // R46: 3D 카메라 켜기/끄기. 처음 켤 때 비어 있는 값은 지금 문서 크기의 기본 시점으로 채운다(켠 순간 화면이 안 바뀜).
+  setCamera3D(doc, cmd, patches) {
+    const on = !!cmd.on;
+    const cur = doc.camera3d ?? { on: false };
+    const next = { ...cur, on };
+    if (on) {
+      const def = defaultCamera3DValues(doc);
+      for (const k of CAM3D_KEYS) if (!next[k]) next[k] = { value: def[k], keys: [] };
+    }
+    _pa(doc, patches, ['camera3d'], next);
+  },
+
+  // R46: 3D 카메라 여러 값을 한 번에(궤도 도구). values = { px: n, ... }, f 가 있으면 키로(키가 있는 값은 항상 키로).
+  setCamera3DValues(doc, cmd, patches) {
+    const cam = doc.camera3d;
+    if (!cam) return;
+    const { values, f, ease } = cmd;
+    for (const [k, v] of Object.entries(values ?? {})) {
+      if (!CAM3D_KEYS.includes(k) || !Number.isFinite(v)) continue;
+      const prop = cam[k];
+      if (!prop) { _pa(doc, patches, ['camera3d', k], { value: v, keys: [] }); continue; }
+      const useKey = f !== undefined && (cmd.autoKey || prop.keys?.length);
+      if (useKey) {
+        const keys = [...(prop.keys ?? [])];
+        const idx = keys.findIndex(kk => kk.f === f);
+        if (idx !== -1) keys[idx] = { ...keys[idx], v };
+        else { keys.push({ f, v, ease: ease ?? 'linear' }); keys.sort((a, b) => a.f - b.f); }
+        _pa(doc, patches, ['camera3d', k, 'keys'], keys);
+      } else {
+        _pa(doc, patches, ['camera3d', k, 'value'], v);
+      }
+    }
   },
 
   addAsset(doc, cmd, patches) {

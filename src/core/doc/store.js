@@ -26,7 +26,7 @@ function _notifFromPatches(patches, source) {
       if (p.path[1]) n.keys.add(p.path[1]);
     } else if (root === 'order') {
       n.order = true;
-    } else if (root === 'camera') {
+    } else if (root === 'camera' || root === 'camera3d') {
       n.meta = true;
     } else if (root === 'markers') {
       n.meta = true;          // R37: 장면 표시 — 문서 전체 설정처럼 알린다

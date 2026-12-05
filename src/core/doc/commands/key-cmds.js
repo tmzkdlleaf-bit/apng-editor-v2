@@ -10,7 +10,7 @@ export const keyCommands = {
     const { id, path: dotPath, expr } = cmd;
     const base = id == null ? [] : ['layers', id];
     if (id != null && !doc.layers[id]) return;
-    if (id == null && !dotPath.startsWith('camera.')) return;
+    if (id == null && !dotPath.startsWith('camera.') && !dotPath.startsWith('camera3d.')) return;
     const propPath = [...base, ...dotPath.split('.')];
     const prop = _get(doc, propPath);
     const clean = expr ? { on: !!expr.on, src: String(expr.src ?? '').slice(0, 2000) } : null;

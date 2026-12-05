@@ -3,8 +3,9 @@
 import { evalProp } from '../anim/prop.js';
 import { reduceKeys } from '../anim/reduce-keys.js';
 import { normalizeVariants } from '../doc/variants.js';
+import { FOCAL_K, DEFAULT_FOV, CAM3D_KEYS } from '../anim/three-d.js';
 
-export const CURRENT_VERSION = 13;
+export const CURRENT_VERSION = 14;
 
 // 변환한 새 X/Y 키를 줄일 때 허용 오차(px). 렌더는 정수 프레임에서만 하므로
 // 직선 보간 오차가 이 값 이하인 중간 키는 뺀다(R11-2).
@@ -128,6 +129,9 @@ const MIGRATIONS = {
   // v12 → v13 (R45): 3D 레이어(layer.threeD + transform.z/rotationX/rotationY). 예전 문서에는 없고,
   //   없으면 2D 그대로(픽셀 동일). 올림만.
   12: (doc) => ({ ...doc, version: 13 }),
+
+  // v13 → v14 (R46): 3D 카메라(doc.camera3d). 예전 문서는 꺼진 카메라 = 기본 시점(픽셀 동일).
+  13: (doc) => ({ ...doc, version: 14, camera3d: doc.camera3d ?? { on: false } }),
 };
 
 export function migrate(doc) {
@@ -194,6 +198,15 @@ export function normalizeDoc(doc) {
   const ncam = { x: _prop(cam.x, 0), y: _prop(cam.y, 0), zoom: _prop(cam.zoom, 1) };
   if (cam._v2 && typeof cam._v2 === 'object') ncam._v2 = cam._v2; // 변환 때 남긴 예전 카메라 값 보존(렌더 미사용)
 
+  // R46: 3D 카메라 — 켜져 있으면 값 7개를 모두 채운다(없는 값은 지금 문서 크기의 기본 시점). 꺼져 있어도 있던 값은 남긴다.
+  const c3 = (doc.camera3d && typeof doc.camera3d === 'object') ? doc.camera3d : {};
+  const ncam3 = { on: !!c3.on };
+  {
+    const W = nmeta.width, H = nmeta.height, d = Math.max(1, W * FOCAL_K);
+    const def = { px: W / 2, py: H / 2, pz: -d, tx: W / 2, ty: H / 2, tz: 0, fov: DEFAULT_FOV };
+    for (const k of CAM3D_KEYS) if (c3[k] != null || ncam3.on) ncam3[k] = _prop(c3[k], def[k]);
+  }
+
   const layersIn = (doc.layers && typeof doc.layers === 'object') ? doc.layers : {};
   const layers = {};
   for (const [id, layer] of Object.entries(layersIn)) {
@@ -238,7 +251,7 @@ export function normalizeDoc(doc) {
   const mset = new Set();
   for (const m of (Array.isArray(doc.markers) ? doc.markers : [])) { const f = Number(m?.f); if (Number.isFinite(f) && f >= 0) mset.add(Math.round(f)); }
   const markers = [...mset].sort((x, y) => x - y).map((f) => ({ f }));
-  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, order, layers, assets: doc.assets ?? {}, markers };
+  const out = { ...doc, version: CURRENT_VERSION, meta: nmeta, camera: ncam, camera3d: ncam3, order, layers, assets: doc.assets ?? {}, markers };
   const variants = normalizeVariants(doc.variants, layers);
   if (variants) out.variants = variants; else delete out.variants;
   return out;

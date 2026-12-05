@@ -56,6 +56,7 @@ export function initView(containerEl, overlayCanvas, store, editorState) {
     if (tool === 'edit') return 'crosshair';
     if (tool === 'maskRect' || tool === 'maskEllipse' || tool === 'pen') return 'crosshair';
     if (tool === 'motion') return 'cell';
+    if (tool === 'orbit') return 'move';
     if (tool === 'zoom') return 'zoom-in';
     if (tool === 'text' || tool === 'shape') return 'crosshair';
     return '';
