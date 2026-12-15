@@ -4,15 +4,18 @@
 
 function _key(f, v, ease = 'easeInOut') { return { f, v, ease }; }
 
+// R51: 측정용 그림은 앱의 소재(불러온 파일 = ImageBitmap)처럼 CPU 쪽 그림으로 만든다(willReadFrequently).
+//   보통(가속) 캔버스를 소재로 쓰면 일부 기기 크롬(Intel Arc, 크롬 158 측정)이 CPU 캔버스에 키워 그릴 때 다른 보간 식을 써서
+//   앱에는 없는 CPU·GPU 차이가 측정에 섞인다.
 function _bg(mk) {
-  const c = mk(1920, 1080), x = c.getContext('2d');
+  const c = mk(1920, 1080), x = c.getContext('2d', { willReadFrequently: true });
   const g = x.createLinearGradient(0, 0, 1920, 1080); g.addColorStop(0, '#1b2a4a'); g.addColorStop(1, '#5a2d55');
   x.fillStyle = g; x.fillRect(0, 0, 1920, 1080);
   for (let i = 0; i < 400; i++) { x.fillStyle = `hsla(${(i * 37) % 360},60%,60%,0.25)`; x.beginPath(); x.arc((i * 211) % 1920, (i * 97) % 1080, 6 + (i % 30), 0, Math.PI * 2); x.fill(); }
   return c;
 }
 function _chara(mk, hue) {
-  const c = mk(600, 900), x = c.getContext('2d');
+  const c = mk(600, 900), x = c.getContext('2d', { willReadFrequently: true });   // R51: _bg 와 같은 이유
   x.fillStyle = `hsl(${hue},55%,70%)`; x.beginPath(); x.ellipse(300, 220, 150, 170, 0, 0, Math.PI * 2); x.fill();
   x.fillStyle = `hsl(${hue},45%,45%)`; x.beginPath(); x.moveTo(120, 880); x.quadraticCurveTo(300, 330, 480, 880); x.fill();
   x.fillStyle = '#222'; x.beginPath(); x.arc(250, 220, 14, 0, 7); x.arc(350, 220, 14, 0, 7); x.fill();
