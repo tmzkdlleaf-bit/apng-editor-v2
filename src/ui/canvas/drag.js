@@ -1,4 +1,4 @@
-import { hitTest, getDocWorldTr, getLayerBounds, getParentWorldTr, worldToLocalInParent } from './hit.js';
+import { hitTest, getDocWorldTr, getLayerBounds, getParentWorldTr, worldToLocalInParent, layerProj3D } from './hit.js';
 import { screenToDoc, localToScreen } from './transform.js';
 import { computeSnap } from './snap.js';
 import { buildPropCmd, getStartValue } from './edit-prop.js';
@@ -80,22 +80,23 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
       const { W, H } = _cssSize();
       const { width: docW, height: docH } = doc.meta;
       const { hw, hh, ox = 0, oy = 0 } = bounds;
+      const proj = layerProj3D(doc, id, f);   // R52: 3D 면 손잡이도 그려진 자리에
 
-      const rotH = localToScreen(ox, oy - hh - 20, worldTr, zoom, panX, panY, W, H, docW, docH);
+      const rotH = localToScreen(ox, oy - hh - 20, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
       if (_dist(cx, cy, rotH.x, rotH.y) <= HANDLE_RADIUS) {
         return { type: 'rotate', id };
       }
 
       for (let i = 0; i < 4; i++) {
         const [sx, sy] = CORNERS[i];
-        const sp = localToScreen(ox + sx * hw, oy + sy * hh, worldTr, zoom, panX, panY, W, H, docW, docH);
+        const sp = localToScreen(ox + sx * hw, oy + sy * hh, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
         if (_dist(cx, cy, sp.x, sp.y) <= HANDLE_RADIUS) {
           return { type: 'corner', cornerIdx: i, id };
         }
       }
       // 변 가운데 핸들(한 방향만): 위·아래 = 세로(scaleY), 좌·우 = 가로(scaleX).
       for (const [ex, ey, axis] of EDGE_HANDLES) {
-        const sp = localToScreen(ox + ex * hw, oy + ey * hh, worldTr, zoom, panX, panY, W, H, docW, docH);
+        const sp = localToScreen(ox + ex * hw, oy + ey * hh, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
         if (_dist(cx, cy, sp.x, sp.y) <= HANDLE_RADIUS) {
           return { type: 'edge', axis, id };
         }
@@ -117,8 +118,9 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
         const bounds  = getLayerBounds(layer, assets);
         if (!worldTr || !bounds) continue;
         const { hw, hh, ox = 0, oy = 0 } = bounds;
+        const proj = layerProj3D(doc, id, f);   // R52
         for (const [lx, ly] of [[ox-hw,oy-hh],[ox+hw,oy-hh],[ox+hw,oy+hh],[ox-hw,oy+hh]]) {
-          const sp = localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH);
+          const sp = localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
           if (sp.x < minX) minX = sp.x;
           if (sp.y < minY) minY = sp.y;
           if (sp.x > maxX) maxX = sp.x;
@@ -186,10 +188,10 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
 
     if (!newSelection.length) return;
 
-    _startMoveDrag(e, newSelection, docPos, doc, f);
+    _startMoveDrag(e, newSelection, docPos, doc, f, layerId);
   }
 
-  function _startMoveDrag(e, ids, docPos, doc, f) {
+  function _startMoveDrag(e, ids, docPos, doc, f, hitId = null) {
     const origPositions = ids.map(id => {
       // 최상위 레이어의 부모 = 카메라 변환. 화면 이동량을 카메라 줌·회전만큼 되돌려 레이어 값에 더한다.
       const parentWorldTr = getParentWorldTr(doc, id, f);
@@ -201,7 +203,11 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
       };
     });
 
-    _drag = { type: 'move', ids, origPositions, startDocX: docPos.x, startDocY: docPos.y };
+    // R52: 잡은 레이어가 3D 로 그려져 있으면 화면 점을 "기준점 깊이의 수평면" 위 점으로 바꿔 잰다(커서를 따라가게).
+    const proj = hitId ? layerProj3D(doc, hitId, f) : null;
+    const mv = proj ? { inv: (x, y) => proj.moveAt(x, y) } : null;
+    const st = mv ? mv.inv(docPos.x, docPos.y) : docPos;
+    _drag = { type: 'move', ids, origPositions, startDocX: st.x, startDocY: st.y, proj: (mv && st.front !== false) ? mv : null };
     overlayCanvas.setPointerCapture(e.pointerId);
     store.begin('이동');
     e.preventDefault();
@@ -254,6 +260,9 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
     const { id } = handleHit;
     const layer = doc.layers[id];
     if (!layer) return;
+    // R52: 3D 로 그려진 레이어의 손잡이 — 화면 점을 그 판 위의 평평한 점으로 바꿔서 기존 계산을 그대로 쓴다.
+    const proj3 = layerProj3D(doc, id, f);
+    if (proj3) { const p = proj3.inv(docPos.x, docPos.y); if (p.front) { docPos.x = p.x; docPos.y = p.y; } }
 
     const worldTr = getDocWorldTr(doc, id, f);
     const bounds  = getLayerBounds(layer, assets);
@@ -345,6 +354,11 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
 
   function _onPointerMove(e) {
     if (!_drag) return;
+    if (_drag.type !== 'move' && _drag.type !== 'aabb-scale' && _drag.proj === undefined) {
+      // R52: 손잡이 끌기는 시작할 때의 판으로 계속 잰다(끄는 동안 판이 바뀌어도 기준이 흔들리지 않게)
+      const id = _drag.id;
+      _drag.proj = id ? (() => { const p = layerProj3D(store.get(), id, editorState.get().f); return p ? { inv: (x, y) => p.inv(x, y) } : null; })() : null;
+    }
 
     if (!_draftActive && shouldDraft()) {
       _draftActive = true;
@@ -352,7 +366,8 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
     }
 
     const { cx, cy } = _canvasCoord(e);
-    const docPos = _toDoc(cx, cy);
+    let docPos = _toDoc(cx, cy);
+    if (_drag.proj) { const p = _drag.proj.inv(docPos.x, docPos.y); if (p.front === false) return; docPos = { x: p.x, y: p.y }; }
     const es  = editorState.get();
     const { f, autoKey } = es;
 
@@ -409,13 +424,14 @@ export function initDrag(overlayCanvas, store, editorState, onSnapLines, onDraft
         const sv  = parentWorldTr.scale ?? 1;
         const worldX = parentWorldTr.x + sv * (localX * cos - localY * sin);
         const worldY = parentWorldTr.y + sv * (localX * sin + localY * cos);
-        const snapResult = computeSnap(worldX, worldY, store.get(), es, [id], e.altKey);
+        // R52: 3D 로 그려진 레이어는 붙이기(스냅)를 끈다 — 붙임선은 평평한 자리 기준이라 화면과 맞지 않는다
+        const snapResult = computeSnap(worldX, worldY, store.get(), es, [id], e.altKey || !!_drag.proj);
         onSnapLines(snapResult.lines);
         const { dx: ldx, dy: ldy } = _worldDeltaToLocal(snapResult.x - worldX, snapResult.y - worldY, parentWorldTr);
         finalX = localX + ldx;
         finalY = localY + ldy;
       } else {
-        const snapResult = computeSnap(localX, localY, store.get(), es, [id], e.altKey);
+        const snapResult = computeSnap(localX, localY, store.get(), es, [id], e.altKey || !!_drag.proj);   // R52
         onSnapLines(snapResult.lines);
         finalX = snapResult.x;
         finalY = snapResult.y;

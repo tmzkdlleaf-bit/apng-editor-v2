@@ -4,6 +4,8 @@ import { localFrame } from '../../core/anim/time.js';
 import { composeTransforms, applyCamera, cameraScreenTr, skewK, skewOriginY } from '../../core/render/matrix.js';
 import { measureTextBounds } from '../../core/render/layers/text.js';
 import motionRegistry from '../../motions/registry.js';
+import { is3D, viewFor, isDefaultView, planeHomography, planeDepthRow, mul3, inv3, isIdentityAff } from '../../core/anim/three-d.js';
+import { plane3D, layerSpace, depthOrder, planeAnchor } from '../../core/anim/space3d.js';
 
 const _IDENTITY = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, alpha: 1 };
 
@@ -81,6 +83,65 @@ export function worldToLocalInParent(worldX, worldY, parentTr) {
     x: (parentTr.x ?? 0) + (dx * cos + dy * sin) / s,
     y: (parentTr.y ?? 0) + (dy * cos - dx * sin) / s,
   };
+}
+
+// ── R52: 3D 레이어의 화면 투영 ────────────────────────────────────────
+//   렌더(frame.js)와 같은 판·시점으로, "평평하게 놓였을 때의 점"(카메라 포함 문서 좌표 = getDocWorldTr 로 구한 점)과
+//   "원근으로 그려진 점"을 오간다. 원근이 없는 레이어(2D, 또는 평평한 3D + 기본 시점)는 null.
+//   fwd(x, y) → { x, y, front }   평평한 점 → 화면에 그려진 점(front = 카메라 앞)
+//   inv(x, y) → { x, y, front }   화면에 그려진 점 → 그 자리에 보이는 판 위의 평평한 점
+//   moveAt(x, y) → { x, y, front } 화면 점을 지나는 시선이 "기준점 깊이의 수평면(세계 z = 기준점 z)"과 만나는 곳(옮기기용).
+//     옮기기는 판을 세계 x·y 로 미는 것이라, 기울어진 판 위가 아니라 이 수평면 위에서 재야 커서를 따라간다.
+export function layerProj3D(doc, id, f) {
+  const layer = doc.layers[id];
+  if (!layer || !is3D(layer) || layer.type === 'group') return null;
+  const sp = layerSpace(doc, id, f, motionRegistry);
+  const pl = plane3D(doc, layer, sp.f, motionRegistry, sp.parentTr, sp.par3);
+  const view = viewFor(doc, f);
+  const flat = pl.aff ? isIdentityAff(pl.aff) : !(pl.t3.z || pl.t3.rx || pl.t3.ry);
+  if (flat && isDefaultView(view, doc)) return null;
+  const t3 = pl.aff ? { aff: pl.aff } : pl.t3;
+  const Hm = planeHomography(pl.P, t3, view.C, view);
+  const Dr = planeDepthRow(pl.P, t3, view);
+  const { z, tx, ty } = cameraScreenTr(evalCamera(doc, f), doc.meta.width, doc.meta.height);
+  const A = [z, 0, tx, 0, z, ty, 0, 0, 1];
+  const Ai = inv3(A), Hi = inv3(Hm);
+  if (!Ai || !Hi) return null;
+  const Za = planeAnchor(pl)[2];
+  const F = mul3(A, mul3(Hm, Ai));
+  const G = mul3(Hi, Ai);
+  const ap = (M, x, y) => [M[0] * x + M[1] * y + M[2], M[3] * x + M[4] * y + M[5], M[6] * x + M[7] * y + M[8]];
+  return {
+    fwd(x, y) {
+      const q = ap(Ai, x, y);
+      const w = Dr[0] * q[0] / q[2] + Dr[1] * q[1] / q[2] + Dr[2];
+      const p = ap(F, x, y);
+      return { x: p[0] / p[2], y: p[1] / p[2], front: w > 1e-3 && p[2] !== 0 };
+    },
+    inv(x, y) {
+      const q = ap(G, x, y);
+      if (q[2] === 0) return { x, y, front: false };
+      const qx = q[0] / q[2], qy = q[1] / q[2];
+      const w = Dr[0] * qx + Dr[1] * qy + Dr[2];
+      return { x: z * qx + tx, y: z * qy + ty, front: w > 1e-3 };
+    },
+    moveAt(x, y) {
+      const sx = (x - tx) / z, sy = (y - ty) / z;   // 카메라(화면 카메라) 빼기 → 원근으로 그려진 문서 점
+      const a = sx - view.C.x, b = sy - view.C.y;
+      const d = [view.r[0] * a + view.u[0] * b + view.fw[0] * view.focal, view.r[1] * a + view.u[1] * b + view.fw[1] * view.focal, view.r[2] * a + view.u[2] * b + view.fw[2] * view.focal];
+      if (Math.abs(d[2]) < 1e-9) return { x, y, front: false };
+      const t = (Za - view.E[2]) / d[2];
+      const wx = view.E[0] + d[0] * t, wy = view.E[1] + d[1] * t;
+      return { x: z * wx + tx, y: z * wy + ty, front: t > 0 };
+    },
+  };
+}
+
+// R52: 같은 층 레이어를 그리는 순서(깊이 순서 포함, 아래 → 위). 3D 가 없으면 ids 그대로.
+function _drawOrder(doc, ids, f) {
+  if (!ids.length) return ids;
+  const s = layerSpace(doc, ids[0], f, motionRegistry);
+  return depthOrder(doc, ids, s.f, motionRegistry, s.parentTr, s.par3, viewFor(doc, f));
 }
 
 // 레이어 반폭/반높이 + anchor 오프셋 (ox, oy)
@@ -162,10 +223,18 @@ function _unskew(local, worldTr, bounds) {
   return { x: local.x - k * (oy - local.y), y: local.y };
 }
 
+// R52: 화면 점 → (3D 면) 판 위의 평평한 점. 카메라 뒤면 null.
+function _unproject(doc, id, f, x, y) {
+  const proj = layerProj3D(doc, id, f);
+  if (!proj) return { x, y };
+  const p = proj.inv(x, y);
+  return p.front ? p : null;
+}
+
 function _hitGroupChildren(doc, groupId, docX, docY, f, assets) {
   const group = doc.layers[groupId];
   if (!group) return false;
-  const children = group.childOrder ?? [];
+  const children = _drawOrder(doc, group.childOrder ?? [], f);   // R52: 깊이 순서대로(맨 앞에 보이는 것부터 판정)
   for (let i = children.length - 1; i >= 0; i--) {
     const cid = children[i];
     const child = doc.layers[cid];
@@ -179,7 +248,9 @@ function _hitGroupChildren(doc, groupId, docX, docY, f, assets) {
     if (!worldTr) continue;
     const bounds = getLayerBounds(child, assets);
     if (!bounds) continue;
-    const local = _unskew(_worldToLocal(docX, docY, worldTr), worldTr, bounds);
+    const pt = _unproject(doc, cid, f, docX, docY);   // R52: 3D 면 보이는 판 위의 점으로
+    if (!pt) continue;
+    const local = _unskew(_worldToLocal(pt.x, pt.y, worldTr), worldTr, bounds);
     if (Math.abs(local.x - (bounds.ox ?? 0)) <= bounds.hw && Math.abs(local.y - (bounds.oy ?? 0)) <= bounds.hh) return true;
   }
   return false;
@@ -187,9 +258,9 @@ function _hitGroupChildren(doc, groupId, docX, docY, f, assets) {
 
 // assets: { getBitmap, getAnimFrames } (선택) — image/anim 실제 비트맵 크기 판정용
 export function hitTest(doc, docX, docY, f, groupEditId = null, assets = null) {
-  const order = groupEditId
+  const order = _drawOrder(doc, groupEditId
     ? (doc.layers[groupEditId]?.childOrder ?? [])
-    : doc.order;
+    : doc.order, f);   // R52: 깊이 순서대로
 
   for (let i = order.length - 1; i >= 0; i--) {
     const id = order[i];
@@ -207,7 +278,9 @@ export function hitTest(doc, docX, docY, f, groupEditId = null, assets = null) {
     if (!worldTr) continue;
     const bounds = getLayerBounds(layer, assets);
     if (!bounds) continue;
-    const local = _unskew(_worldToLocal(docX, docY, worldTr), worldTr, bounds);
+    const pt = _unproject(doc, id, f, docX, docY);   // R52
+    if (!pt) continue;
+    const local = _unskew(_worldToLocal(pt.x, pt.y, worldTr), worldTr, bounds);
     if (Math.abs(local.x - (bounds.ox ?? 0)) <= bounds.hw && Math.abs(local.y - (bounds.oy ?? 0)) <= bounds.hh) return id;
   }
   return null;

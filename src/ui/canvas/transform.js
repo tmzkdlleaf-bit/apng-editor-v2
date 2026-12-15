@@ -18,7 +18,8 @@ export function screenToDoc(screenX, screenY, zoom, panX, panY, stageW, stageH, 
 }
 
 // worldTr의 로컬 좌표 (lx, ly) → 화면 좌표 (CSS 픽셀)
-export function localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH) {
+// R52: proj(hit.js layerProj3D 결과)를 주면 3D 원근으로 그려진 자리로 옮긴다.
+export function localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH, proj = null) {
   const rad = (worldTr.rotation ?? 0) * Math.PI / 180;
   const cos = Math.cos(rad), sin = Math.sin(rad);
   const s = worldTr.scale ?? 1;
@@ -27,9 +28,7 @@ export function localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, doc
   const py = ly * s * (worldTr.scaleY ?? 1);
   const dx = px * cos - py * sin;
   const dy = px * sin + py * cos;
-  return docToScreen(
-    (worldTr.x ?? 0) + dx,
-    (worldTr.y ?? 0) + dy,
-    zoom, panX, panY, W, H, docW, docH,
-  );
+  let X = (worldTr.x ?? 0) + dx, Y = (worldTr.y ?? 0) + dy;
+  if (proj) { const p = proj.fwd(X, Y); X = p.x; Y = p.y; }
+  return docToScreen(X, Y, zoom, panX, panY, W, H, docW, docH);
 }

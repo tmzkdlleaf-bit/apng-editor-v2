@@ -1,4 +1,4 @@
-import { getDocWorldTr, getLayerBounds, getParentWorldTr, localToWorldInParent } from './hit.js';
+import { layerProj3D, getDocWorldTr, getLayerBounds, getParentWorldTr, localToWorldInParent } from './hit.js';
 import { docToScreen, localToScreen } from './transform.js';
 import { evalCamera } from '../../core/anim/evaluate.js';
 import { evalProp } from '../../core/anim/prop.js';
@@ -198,12 +198,13 @@ export function drawOverlay(ctx, doc, es, snapLines = [], W, H, assets = null) {
   // R23b: 끌어 놓기 대상 강조(왼쪽 패널에서 효과·에셋을 끌 때 그 레이어 테두리).
   if (es.dndHover && doc.layers[es.dndHover]) {
     const worldTr = getDocWorldTr(doc, es.dndHover, f);
+    const proj = layerProj3D(doc, es.dndHover, f);   // R52: 3D 면 그려진 자리에
     const bounds  = getLayerBounds(doc.layers[es.dndHover], assets);
     if (worldTr && bounds) {
       const { hw, hh, ox = 0, oy = 0 } = bounds;
       const acc = getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#f0a35e';
       const cs = [[ox - hw, oy - hh], [ox + hw, oy - hh], [ox + hw, oy + hh], [ox - hw, oy + hh]]
-        .map(([lx, ly]) => localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH));
+        .map(([lx, ly]) => localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH, proj));
       ctx.save();
       ctx.strokeStyle = acc; ctx.lineWidth = 2.5; ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(cs[0].x, cs[0].y);
@@ -225,14 +226,22 @@ export function drawOverlay(ctx, doc, es, snapLines = [], W, H, assets = null) {
       if (layer) {
         const worldTr = getDocWorldTr(doc, id, f);
         const bounds  = getLayerBounds(layer);
-        if (worldTr && bounds) {
+        // R52: 3D 로 그려진 레이어는 테두리·손잡이도 원근으로(렌더와 같은 판). 카메라 뒤로 넘어간 모서리가 있으면 그리지 않는다.
+        const proj = layerProj3D(doc, id, f);
+        const behind = proj && bounds && [[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([sx, sy]) => {
+          const { hw, hh, ox = 0, oy = 0 } = bounds;
+          const r = (worldTr.rotation ?? 0) * Math.PI / 180, s = worldTr.scale ?? 1;
+          const px = (ox + sx * hw) * s * (worldTr.scaleX ?? 1), py = (oy + sy * hh) * s * (worldTr.scaleY ?? 1);
+          return !proj.fwd((worldTr.x ?? 0) + px * Math.cos(r) - py * Math.sin(r), (worldTr.y ?? 0) + px * Math.sin(r) + py * Math.cos(r)).front;
+        });
+        if (worldTr && bounds && !behind) {
           const { hw, hh, ox = 0, oy = 0 } = bounds;
           const corners = [
             [ox - hw, oy - hh], [ox + hw, oy - hh],
             [ox + hw, oy + hh], [ox - hw, oy + hh],
           ];
           const sp = corners.map(([lx, ly]) =>
-            localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH));
+            localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH, proj));
 
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -254,7 +263,7 @@ export function drawOverlay(ctx, doc, es, snapLines = [], W, H, assets = null) {
 
           // 변 가운데 핸들 (한 방향만) — 작은 마름모로 코너와 구분
           for (const [ex, ey] of [[0, -hh], [hw, 0], [0, hh], [-hw, 0]]) {
-            const p = localToScreen(ox + ex, oy + ey, worldTr, zoom, panX, panY, W, H, docW, docH);
+            const p = localToScreen(ox + ex, oy + ey, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
             ctx.beginPath();
             ctx.moveTo(p.x, p.y - 4); ctx.lineTo(p.x + 4, p.y);
             ctx.lineTo(p.x, p.y + 4); ctx.lineTo(p.x - 4, p.y);
@@ -262,8 +271,8 @@ export function drawOverlay(ctx, doc, es, snapLines = [], W, H, assets = null) {
           }
 
           // 회전 핸들 (위쪽 중앙에서 20px 위)
-          const rotHandle = localToScreen(ox, oy - hh - 20, worldTr, zoom, panX, panY, W, H, docW, docH);
-          const topMid    = localToScreen(ox, oy - hh,      worldTr, zoom, panX, panY, W, H, docW, docH);
+          const rotHandle = localToScreen(ox, oy - hh - 20, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
+          const topMid    = localToScreen(ox, oy - hh,      worldTr, zoom, panX, panY, W, H, docW, docH, proj);
           ctx.strokeStyle = '#3a9dff';
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -286,8 +295,9 @@ export function drawOverlay(ctx, doc, es, snapLines = [], W, H, assets = null) {
         const bounds  = getLayerBounds(layer);
         if (!worldTr || !bounds) continue;
         const { hw, hh, ox = 0, oy = 0 } = bounds;
+        const proj = layerProj3D(doc, id, f);   // R52: 3D 면 그려진 자리로 상자를 잡는다
         for (const [lx, ly] of [[ox-hw,oy-hh],[ox+hw,oy-hh],[ox+hw,oy+hh],[ox-hw,oy+hh]]) {
-          const sp = localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH);
+          const sp = localToScreen(lx, ly, worldTr, zoom, panX, panY, W, H, docW, docH, proj);
           if (sp.x < minX) minX = sp.x;
           if (sp.y < minY) minY = sp.y;
           if (sp.x > maxX) maxX = sp.x;
