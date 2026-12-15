@@ -114,6 +114,15 @@ export function make3DScene(mk, { createDoc, createLayer }) {
   return { name: 'D 3D 장면', doc, assets: { getBitmap: (id) => bmps[id] ?? null, getAnimFrames: () => null } };
 }
 
+// R51: 소재를 앱처럼 ImageBitmap 으로 바꾼 3D 장면(앱은 불러온 그림을 ImageBitmap 으로 쓴다). 속도·그림 차이 측정은 이것으로.
+export async function make3DSceneBitmaps(mk, deps) {
+  const sc = make3DScene(mk, deps);
+  const ids = Object.keys(sc.doc.layers).map((id) => sc.doc.layers[id].assetId).filter(Boolean);
+  const bm = {};
+  for (const a of new Set(ids)) { const src = sc.assets.getBitmap(a); bm[a] = src ? await createImageBitmap(src) : null; }
+  return { ...sc, name: sc.name + '(ImageBitmap)', assets: { getBitmap: (id) => bm[id] ?? null, getAnimFrames: () => null } };
+}
+
 // 한 장면을 재기: 앞 3프레임은 데우기(캐시 채움), 그다음 frames 장의 평균. 종류별 시간도 함께.
 export async function measureScene(createRenderEngine, mk, scene, { effects, scale = 1, frames = 30, readFrequently, renderer } = {}) {
   const eng = createRenderEngine({ createCanvas: mk, effects, assets: scene.assets, readFrequently, renderer });
