@@ -41,11 +41,16 @@ uniform vec4 uRect;      // 축과 나란할 때 그릴 픽셀 범위 [x0, y0, x
 out vec4 o;
 uniform sampler2D uBack; // R41 프레임 판 모드: 지금까지의 화면(같은 픽셀 자리)
 uniform float uQ;        // 보간 가중치 칸 수(16 = CPU 와 같은 1/16 단계, 0 = 하드웨어 보간)
+uniform vec4 uAx;        // R51: 축과 나란한 확대의 역변환 — 소재 x = (q[uSw.x] − uAx.x) / uAx.y, 소재 y = (q[uSw.y] − uAx.z) / uAx.w
+uniform vec2 uSw;        //      q 에서 쓸 축(0 = 가로, 1 = 세로; 90° 돌림이면 바뀜)
 // 선형 보간을 손으로: 네 텍셀(가장자리는 가장자리 색) × 가중치(1/uQ 단계로 내림). 0..255 정수 계산 후 /255.
-vec4 bilerp(vec2 uv) {
+//   R51: 읽을 자리는 그래픽 카드가 채워 주는 보간 변수(vUv)가 아니라 픽셀 위치 q 에서 역변환으로 바로 계산한다.
+//   보간 변수는 기기·드라이버에 따라 아주 조금 치우쳐(Intel Arc 측정) 1/16 칸 경계에서 가중치가 넘어간다.
+vec4 bilerp(vec2 uv, vec2 q) {
   if (uQ < 0.5) return texture(uTex, uv);
   ivec2 sz = textureSize(uTex, 0);
-  vec2 p = uv * vec2(sz) - 0.5;
+  float qx = uSw.x > 0.5 ? q.y : q.x, qy = uSw.y > 0.5 ? q.y : q.x;
+  vec2 p = vec2((qx - uAx.x) / uAx.y, (qy - uAx.z) / uAx.w) - 0.5;
   vec2 f0 = floor(p);
   vec2 fr = floor((p - f0) * uQ);          // 0..uQ-1
   ivec2 i0 = clamp(ivec2(f0), ivec2(0), sz - 1);
@@ -86,7 +91,7 @@ void main() {
     //   A = 255: 결과 = 앞 + ((뒤 × (256 − 앞알파)) >> 8)
     //   그 밖:   앞알파' = ⌊앞알파 × (A+1) / 255⌋, 결과 = (앞 × (A+1) + 뒤 × (256 − 앞알파')) >> 8
     //   하드웨어 섞기(반올림)는 반투명 그림마다 0.5 씩 치우쳐 평균 차이가 커진다.
-    vec4 s8 = floor(bilerp(vUv) * 255.0 + 0.5);
+    vec4 s8 = floor(bilerp(vUv, q) * 255.0 + 0.5);
     float A = floor(uAlpha * c * 255.0 + 0.5);
     vec4 d = floor(texelFetch(uBack, ivec2(gl_FragCoord.xy), 0) * 255.0 + 0.5);
     if (A >= 255.0) { o = min(s8 + floor(d * (256.0 - s8.a) / 256.0), 255.0) / 255.0; return; }
@@ -94,7 +99,7 @@ void main() {
     o = min(floor((s8 * (A + 1.0) + d * (256.0 - ap)) / 256.0), 255.0) / 255.0;
     return;
   }
-  o = bilerp(vUv) * (uAlpha * c);   // 텍스처는 미리 곱한 알파로 올린다
+  o = bilerp(vUv, q) * (uAlpha * c);   // 텍스처는 미리 곱한 알파로 올린다
 }`;
 
 const TEX_BUDGET_PX = 48 * 1024 * 1024;   // 올려 둔 소재 텍스처 상한(약 192MB). 넘으면 오래 안 쓴 것부터 놓는다.
@@ -119,6 +124,7 @@ export function createGpuCompositor(createCanvas) {
     M: gl.getUniformLocation(prog, 'uM'), view: gl.getUniformLocation(prog, 'uView'), size: gl.getUniformLocation(prog, 'uSize'),
     tex: gl.getUniformLocation(prog, 'uTex'), alpha: gl.getUniformLocation(prog, 'uAlpha'), E: gl.getUniformLocation(prog, 'uE'), viewH: gl.getUniformLocation(prog, 'uViewH'),
     hard: gl.getUniformLocation(prog, 'uHard'), fbo: gl.getUniformLocation(prog, 'uFbo'), back: gl.getUniformLocation(prog, 'uBack'), rect: gl.getUniformLocation(prog, 'uRect'), q: gl.getUniformLocation(prog, 'uQ'),
+    ax: gl.getUniformLocation(prog, 'uAx'), sw: gl.getUniformLocation(prog, 'uSw'),
   };
   const vao = gl.createVertexArray();
   const vbuf = gl.createBuffer();
@@ -243,6 +249,12 @@ export function createGpuCompositor(createCanvas) {
     // 보간 방식(R40 측정으로 맞춤): 크기가 바뀐 축 나란 그림 = CPU 처럼 1/16 단계 가중치, 그 밖(이동만·돌림) = 하드웨어 보간
     const unit = axis && Math.abs(Math.abs(a) + Math.abs(b) - 1) < 1e-6 && Math.abs(Math.abs(c) + Math.abs(d) - 1) < 1e-6;
     gl.uniform1f(U.q, axis && !unit ? 16 : 0);
+    if (axis && !unit) {
+      // R51: 역변환(출력 픽셀 중심 q → 소재 픽셀). 축과 나란하니 한 축씩 (q − 이동) ÷ 배율.
+      //   X = a·x + e, Y = d·y + f (돌림 없음) 또는 X = c·y + e, Y = b·x + f (90°·270°)
+      if (Math.abs(b) < EPS && Math.abs(c) < EPS) { gl.uniform4f(U.ax, e, a, f, d); gl.uniform2f(U.sw, 0, 1); }
+      else { gl.uniform4f(U.ax, f, b, e, c); gl.uniform2f(U.sw, 1, 0); }
+    }
     if (axis) {
       const xs = cs.map((p) => p[0]), ys = cs.map((p) => p[1]);
       const r = (v) => Math.floor(v + 0.5);
