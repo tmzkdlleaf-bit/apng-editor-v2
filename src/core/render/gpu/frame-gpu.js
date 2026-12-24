@@ -149,8 +149,77 @@ uniform sampler2D uBack; uniform sampler2D uF;
 uniform ivec2 uFSize; uniform vec4 uR;
 uniform vec3 uM0; uniform vec3 uM1; uniform vec3 uM2; uniform vec3 uN2; uniform vec3 uWr;
 uniform vec2 uOf; uniform float uAlpha;
+// R54 조명(lighting.js 와 같은 식). uLit: 0 없음, 1 점마다 같은 밝기(uLC), 2 점마다 계산.
+uniform int uLit; uniform vec3 uLC;
+uniform vec3 uNq0; uniform vec3 uNq1;                  // 출력 픽셀 → 판 위 점(동차 x, y 줄; z 는 uN2)
+uniform vec3 uRX; uniform vec3 uRY; uniform vec3 uRZ;  // 받는 판: 판 위 점 → 세계 좌표
+uniform vec3 uNrm; uniform vec3 uAmb; uniform int uLN;
+uniform int uLK[8]; uniform vec3 uLrgb[8]; uniform vec3 uLpos[8]; uniform vec3 uLdir[8]; uniform vec4 uLp[8]; uniform int uLocc[8];
+uniform int uCN; uniform highp sampler2DArray uSh; uniform ivec2 uShSize;
+uniform vec3 uCc0[8]; uniform vec3 uCc1[8]; uniform vec3 uCc2[8]; uniform vec3 uCA0[8]; uniform vec3 uCA1[8]; uniform vec3 uCm[8];
 out vec4 o;
 vec4 f8(vec4 v) { return floor(v * 255.0 + 0.5); }
+float shA(int j, int x, int y) {
+  if (x < 0 || y < 0 || x >= uShSize.x || y >= uShSize.y) return 0.0;
+  return floor(texelFetch(uSh, ivec3(x, y, j), 0).r * 255.0 + 0.5);
+}
+float alphaAt(int j, float x, float y) {
+  float sx = x - 0.5, sy = y - 0.5;
+  float x0f = floor(sx), y0f = floor(sy), tx = sx - x0f, ty = sy - y0f;
+  int x0 = int(x0f), y0 = int(y0f);
+  float v = (shA(j, x0, y0) * (1.0 - tx) + shA(j, x0 + 1, y0) * tx) * (1.0 - ty) + (shA(j, x0, y0 + 1) * (1.0 - tx) + shA(j, x0 + 1, y0 + 1) * tx) * ty;
+  return v / 255.0;
+}
+float occl(int j, vec3 X, vec3 d, bool pointLight) {
+  vec3 c1 = uCc1[j], c2 = uCc2[j];
+  vec3 rhs = X - uCc0[j], nd = -d;
+  float det = dot(c1, cross(c2, nd));
+  if (abs(det) < 1e-12) return 0.0;
+  float s = dot(c1, cross(c2, rhs)) / det;
+  if (!(s > 1e-6) || (pointLight && !(s < 1.0 - 1e-6))) return 0.0;
+  float qx = dot(rhs, cross(c2, nd)) / det;
+  float qy = dot(c1, cross(rhs, nd)) / det;
+  vec3 a0 = uCA0[j], a1 = uCA1[j], m = uCm[j];
+  float ox = a0.x * qx + a0.y * qy + a0.z, oy = a1.x * qx + a1.y * qy + a1.z;
+  return alphaAt(j, (ox - m.x) * m.z, (oy - m.y) * m.z);
+}
+vec3 lightAt(vec3 X) {
+  vec3 r = uAmb;
+  for (int i = 0; i < 8; i++) {
+    if (i >= uLN) break;
+    int kd = uLK[i];
+    vec3 toL; float k;
+    if (kd == 0) { toL = -uLdir[i]; k = max(0.0, dot(uNrm, toL)); }
+    else {
+      vec3 v = uLpos[i] - X;
+      float len = length(v); if (len == 0.0) len = 1.0;
+      vec3 u = v / len;
+      k = max(0.0, dot(uNrm, u));
+      if (kd == 2 && k > 0.0) {
+        float c = -dot(u, uLdir[i]);
+        vec4 P = uLp[i];
+        if (c <= P.x) k = 0.0;
+        else if (c < P.y) { float t = (c - P.x) / (P.y - P.x); k *= t * t * (3.0 - 2.0 * t); }
+      }
+      toL = v;
+    }
+    if (k <= 0.0) continue;
+    int msk = uLocc[i];
+    if (msk != 0) {
+      float lit = 1.0;
+      for (int j = 0; j < 8; j++) {
+        if (j >= uCN) break;
+        if (((msk >> j) & 1) == 0) continue;
+        float a = occl(j, X, toL, kd != 0);
+        if (a > 0.0) lit *= 1.0 - uLp[i].z * a;
+        if (lit <= 0.0) break;
+      }
+      k *= lit;
+    }
+    r += uLrgb[i] * k;
+  }
+  return r;
+}
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 d = f8(texelFetch(uBack, ip, 0));
@@ -173,6 +242,12 @@ void main() {
   if (inX1 && inY1) { vec4 t = f8(texelFetch(uF, i0 + ivec2(1, 1), 0)); float a = t.a * tx * ty; c += t.rgb * a; sa += a; }
   if (sa <= 0.0) return;
   vec3 u = roundEven(clamp(c / sa, 0.0, 255.0));
+  if (uLit == 1) u = roundEven(clamp(u * uLC, 0.0, 255.0));
+  else if (uLit == 2) {
+    float qx = dot(uNq0, q) / qz, qy = dot(uNq1, q) / qz;
+    vec3 X = vec3(dot(uRX, vec3(qx, qy, 1.0)), dot(uRY, vec3(qx, qy, 1.0)), dot(uRZ, vec3(qx, qy, 1.0)));
+    u = roundEven(clamp(u * lightAt(X), 0.0, 255.0));
+  }
   float a8 = roundEven(clamp(sa, 0.0, 255.0));
   if (a8 <= 0.0) return;
   vec3 pm = u * a8 + 128.0;
@@ -439,6 +514,7 @@ export function createGpuFrame(gl, texPool, canvas) {
     for (const e of _pairs.values()) for (const t of e.ts) { _resetFilter(t); texPool.release(t); }
     _pairs.clear(); _named.clear();
     if (lutTex) gl.deleteTexture(lutTex);
+    if (_shTex) { gl.deleteTexture(_shTex); _shTex = null; _shRef = null; _shW = _shH = _shD = 0; }   // R54
     try { gl.deleteBuffer(vbuf); gl.deleteVertexArray(vao); gl.deleteProgram(progCopy); gl.deleteProgram(progBlend); gl.deleteProgram(progOver); gl.deleteProgram(progPost); gl.deleteProgram(progSmall); gl.deleteProgram(progAdj); } catch {}
   }
   // R42: 효과 재료 올리기(이름별 텍스처). 크기가 바뀔 때만 풀에서 다시 빌린다.
@@ -543,8 +619,83 @@ export function createGpuFrame(gl, texPool, canvas) {
 
   // R48 3D 레이어 원근: plan = persp.js perspPlan 결과(F 캔버스 + 행렬 + 출력 범위), alpha = 불투명도(0..1).
   //   F 텍스처는 256 단위로 올린 크기로 빌린다(애니메이션 중 크기가 매 프레임 달라도 풀이 커지지 않게).
-  function persp(plan, alpha) {
+  // R54: 그림자 판(알파 맵) 텍스처 — 한 프레임의 그림자 목록을 한 번만 올린다(목록이 같으면 다시 올리지 않음).
+  let _shTex = null, _shW = 0, _shH = 0, _shD = 0, _shRef = null;
+  function _uploadShadows(casters) {
+    if (casters === _shRef) return;
+    const n = casters.length;
+    const w = n ? casters[0].map.w : 1, h = n ? casters[0].map.h : 1, d = Math.max(1, n);
+    if (!_shTex) _shTex = gl.createTexture();   // 한 번만 만든다(이후 크기가 커질 때만 다시 잡음)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, _shTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    if (w !== _shW || h !== _shH || d > _shD) {
+      _shW = w; _shH = h; _shD = Math.max(d, _shD);
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R8, w, h, _shD, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    }
+    for (let j = 0; j < n; j++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, j, w, h, 1, gl.RED, gl.UNSIGNED_BYTE, casters[j].map.a);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    _shRef = casters; _ups += n;
+  }
+  const _KIND = { parallel: 0, point: 1, spot: 2 };
+  function _setLight(light, N) {
+    const p = progPersp;
+    const lr = light?.lighter;
+    if (!lr) { gl.uniform1i(loc(p, 'uLit'), 0); return; }
+    if (lr.constant) { gl.uniform1i(loc(p, 'uLit'), 1); gl.uniform3f(loc(p, 'uLC'), lr.constant[0], lr.constant[1], lr.constant[2]); return; }
+    const { lin, casters } = light;
+    _uploadShadows(casters);
+    gl.uniform1i(loc(p, 'uLit'), 2);
+    gl.uniform3f(loc(p, 'uNq0'), N[0], N[1], N[2]);
+    gl.uniform3f(loc(p, 'uNq1'), N[3], N[4], N[5]);
+    gl.uniform3f(loc(p, 'uRX'), lin.X[0], lin.X[1], lin.X[2]);
+    gl.uniform3f(loc(p, 'uRY'), lin.Y[0], lin.Y[1], lin.Y[2]);
+    gl.uniform3f(loc(p, 'uRZ'), lin.Z[0], lin.Z[1], lin.Z[2]);
+    gl.uniform3f(loc(p, 'uNrm'), lr.n[0], lr.n[1], lr.n[2]);
+    gl.uniform3f(loc(p, 'uAmb'), lr.amb[0], lr.amb[1], lr.amb[2]);
+    const Ls = lr.dirLights, nL = Ls.length;
+    const K = new Int32Array(8), Msk = new Int32Array(8), rgb = new Float32Array(24), pos = new Float32Array(24), dir = new Float32Array(24), pp = new Float32Array(32);
+    for (let i = 0; i < nL; i++) {
+      const L = Ls[i];
+      K[i] = _KIND[L.kind] ?? 0;
+      rgb.set(L.rgb, i * 3);
+      if (L.pos) pos.set(L.pos, i * 3);
+      if (L.dir) dir.set(L.dir, i * 3);
+      pp[i * 4] = L.cosOut ?? 0; pp[i * 4 + 1] = L.cosIn ?? 0; pp[i * 4 + 2] = L.dark ?? 0;
+      let m = 0;
+      for (const c of L.occ) { const j = casters.indexOf(c); if (j >= 0) m |= 1 << j; }
+      Msk[i] = m;
+    }
+    gl.uniform1i(loc(p, 'uLN'), nL);
+    gl.uniform1iv(loc(p, 'uLK'), K); gl.uniform1iv(loc(p, 'uLocc'), Msk);
+    gl.uniform3fv(loc(p, 'uLrgb'), rgb); gl.uniform3fv(loc(p, 'uLpos'), pos); gl.uniform3fv(loc(p, 'uLdir'), dir);
+    gl.uniform4fv(loc(p, 'uLp'), pp);
+    const nC = casters.length;
+    const c0 = new Float32Array(24), c1 = new Float32Array(24), c2 = new Float32Array(24), a0 = new Float32Array(24), a1 = new Float32Array(24), cm = new Float32Array(24);
+    for (let j = 0; j < nC; j++) {
+      const c = casters[j], l = c.lin, A = c.A, m = c.map;
+      c0.set([l.X[2], l.Y[2], l.Z[2]], j * 3); c1.set([l.X[0], l.Y[0], l.Z[0]], j * 3); c2.set([l.X[1], l.Y[1], l.Z[1]], j * 3);
+      a0.set([A[0], A[1], A[2]], j * 3); a1.set([A[3], A[4], A[5]], j * 3); cm.set([m.ox, m.oy, m.s], j * 3);
+    }
+    gl.uniform1i(loc(p, 'uCN'), nC);
+    gl.uniform2i(loc(p, 'uShSize'), _shW, _shH);
+    gl.uniform3fv(loc(p, 'uCc0'), c0); gl.uniform3fv(loc(p, 'uCc1'), c1); gl.uniform3fv(loc(p, 'uCc2'), c2);
+    gl.uniform3fv(loc(p, 'uCA0'), a0); gl.uniform3fv(loc(p, 'uCA1'), a1); gl.uniform3fv(loc(p, 'uCm'), cm);
+  }
+  // R54: GPU 가 조명을 맡을 수 있는가(조명·그림자 판 각 8개까지)
+  function perspLightOk(light) {
+    const lr = light?.lighter;
+    if (!lr || lr.constant) return true;
+    return lr.dirLights.length <= 8 && (light.casters?.length ?? 0) <= 8;
+  }
+
+  function persp(plan, alpha, light = null) {
     const { F, fw, fh, fx0, fy0, M, N, Wrow, ox0, oy0, ox1, oy1 } = plan;
+    if (!_shTex) _uploadShadows([]);   // R54: 그림자 판 자리(1×1)를 처음 한 번 — 조명이 없어도 셰이더 표본기가 비지 않게
     const bw = Math.ceil(fw / 256) * 256, bh = Math.ceil(fh / 256) * 256;
     const ft = texPool.borrow(bw, bh);
     gl.bindTexture(gl.TEXTURE_2D, ft.tex);
@@ -568,7 +719,10 @@ export function createGpuFrame(gl, texPool, canvas) {
       gl.uniform3f(loc(progPersp, 'uWr'), Wrow[0], Wrow[1], Wrow[2]);
       gl.uniform2f(loc(progPersp, 'uOf'), fx0, fy0);   // R50: 판 원점(정수)
       gl.uniform1f(loc(progPersp, 'uAlpha'), Math.round(Math.max(0, Math.min(1, alpha)) * 255));
+      _setLight(light, N);   // R54
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, _shTex); gl.uniform1i(loc(progPersp, 'uSh'), 2);
       _quad(progPersp, false);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
       gl.disable(gl.SCISSOR_TEST);
       gl.activeTexture(gl.TEXTURE0);
     });
@@ -579,5 +733,5 @@ export function createGpuFrame(gl, texPool, canvas) {
   const _px = new Uint8Array(4);
   function sync() { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, _px); }
   function stats() { return { uploads: _ups, adjusts: _adj, blends: _blends, presents: _presents, posts: _posts, persps: _persps }; }
-  return { begin, drawInto, effectBegin, effectSmall, effectFinish, effectPost, compositeCanvas, replaceFromCanvas, persp, adjust, present, sync, stats, dispose, size: () => [W, H] };
+  return { begin, drawInto, effectBegin, effectSmall, effectFinish, effectPost, compositeCanvas, replaceFromCanvas, persp, perspLightOk, adjust, present, sync, stats, dispose, size: () => [W, H] };
 }

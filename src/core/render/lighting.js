@@ -63,6 +63,8 @@ export function makeLighter({ lights, lin, eye, casters = [], selfId = null, acc
     return { constant: r };
   }
   return {
+    // R54: GPU 셰이더가 같은 식을 돌리도록 넘기는 값(법선·주변광·조명 목록). CPU 계산에는 쓰지 않는다.
+    n, amb, dirLights,
     at(X) {
       const r = [amb[0], amb[1], amb[2]];
       for (const L of dirLights) {

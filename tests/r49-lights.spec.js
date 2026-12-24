@@ -108,7 +108,7 @@ test.describe('R49 3D 조명·그림자', () => {
     expect(r.halfN).toBeGreaterThan(300);   // 진하기 50% → 회색
   });
 
-  test('키·결정론·루프, GPU 켜도 조명 레이어는 CPU 와 같음', async ({ page }) => {
+  test('키·결정론·루프, GPU 켜면 조명 레이어도 GPU 원근(R54) — CPU 와 허용 기준 안', async ({ page }) => {
     await page.goto('/');
     const r = await page.evaluate(async (setup) => {
       const S = await eval(setup)();
@@ -123,7 +123,7 @@ test.describe('R49 3D 조명·그림자', () => {
     expect(r.rep).toBe(0);
     expect(r.loop).toBe(0);
     expect(r.changes).toBe(true);
-    expect(r.persps).toBe(0);
+    expect(r.persps).toBeGreaterThan(0);   // R54: 조명 레이어도 GPU 에서
     expect(r.mx).toBeLessThanOrEqual(3);
   });
 

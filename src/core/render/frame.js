@@ -418,9 +418,10 @@ export function createRenderEngine(opts = {}) {
       },
     };
     // R48: 3D 레이어 원근을 GPU 에서(평평한 판만 CPU 로 그려 올림). 출력 판(sc)에 보통 섞기로 그릴 때만.
-    rctx.gpuPersp = (plan, alpha) => {
+    rctx.gpuPersp = (plan, alpha, light = null) => {
+      if (light && !fr.perspLightOk(light)) return false;   // R54: 조명·그림자 판이 너무 많으면 CPU
       flushStage();
-      prof('GPU 원근', () => fr.persp(plan, alpha));
+      prof('GPU 원근', () => fr.persp(plan, alpha, light));
       sinks++; gpuDirty = true;
       return true;
     };
@@ -603,12 +604,18 @@ export function createRenderEngine(opts = {}) {
           // R50: 그림이 차지하는 출력 범위(알 때만) — 판을 그만큼만
           flatRect: fullFlat ? null : (() => { const lr = flatLocalRect(flatLayer, sTr, rctx); return lr ? flatOutputRect(lr, sTr, T) : null; })(),
           // R48: GPU 미리보기 — 출력 판에 보통 섞기로 얹을 때만(그룹 안·섞기 모드·가리기 중간 캔버스는 CPU)
-          // R49: 조명을 받는 레이어는 아직 CPU(셰이더에 조명 없음)
-          gpu: (!lit && rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null,
-          ...(lit ? (() => {
-            const lin = planeLin(pl.P, t3);
-            return { lin, lighter: makeLighter({ lights: rctx.lights3, lin, eye: view.E, casters: rctx.casters ?? [], selfId: layer.id, accept: materialOf(layer).accept }) };
-          })() : {}),
+          // R54: 조명을 받는 레이어도 GPU 에서(셰이더가 같은 식으로 밝기·그림자를 곱한다)
+          ...(() => {
+            const light = lit ? (() => {
+              const lin = planeLin(pl.P, t3);
+              return { lin, casters: rctx.casters ?? [], lighter: makeLighter({ lights: rctx.lights3, lin, eye: view.E, casters: rctx.casters ?? [], selfId: layer.id, accept: materialOf(layer).accept }) };
+            })() : null;
+            const gp = (rctx.gpuPersp && outputCtx === rctx.mainCtx && (!layer.blend || layer.blend === 'normal')) ? rctx.gpuPersp : null;
+            return {
+              gpu: gp ? (plan, a) => gp(plan, a, light) : null,
+              ...(light ? { lin: light.lin, lighter: light.lighter } : {}),
+            };
+          })(),
         });
         return;
       }
