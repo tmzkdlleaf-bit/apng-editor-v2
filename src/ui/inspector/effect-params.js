@@ -118,7 +118,7 @@ export function createEffectParams(store, editorState, { effectDef, targets }) {
   }
 
   const _drag = {
-    begin() { dragging = true; store.begin('파라미터'); },
+    begin() { if (dragging) return; dragging = true; store.begin('파라미터'); },   // 색 고르기는 움직일 때마다 부른다
     commit() { dragging = false; store.commit(); },
     cancel() { dragging = false; store.cancel(); },
   };

@@ -61,16 +61,15 @@ export function createInstanceSection(store, editorState) {
       // 불투명도 슬라이더(override)
       const opRow = document.createElement('div'); opRow.className = 'prop-row';
       const baseOp = Math.round(((ov.opacity !== undefined ? ov.opacity : (child.opacity ?? 1))) * 100);
+      let pending = null;
       const sf = createSliderField({
         label: '투명도', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100,
-        onBegin() {}, onChange() {},
-        onCommit() {}, onCancel() {},
+        // 확정될 때 한 번 반영한다(끌기·방향키·숫자 입력 모두 onCommit 으로 온다).
+        onChange(v) { pending = v; },
+        onCommit() { if (pending === null) return; const v = pending; pending = null; _setOverride(list[0], childId, { opacity: v / 100 }); },
+        onCancel() { pending = null; },
       });
       sf.setValue(baseOp);
-      // 즉시 적용(단순): 값 바뀌면 override 반영
-      sf.el.querySelector('input[type="range"]')?.addEventListener('change', (e) => {
-        _setOverride(list[0], childId, { opacity: parseFloat(e.target.value) / 100 });
-      });
       opRow.appendChild(sf.el);
       body.appendChild(opRow);
       _sliders.push(sf);

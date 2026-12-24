@@ -37,15 +37,28 @@ export function createSliderField({
 
   let _current = value;
 
-  sliderEl.addEventListener('pointerdown', () => { onBegin(); });
+  // 끌기 = 묶음 하나, 키보드·한 번 클릭 = 그 자리에서 열고 닫는 묶음.
+  //   묶음은 여기서 연 것만 여기서 닫는다(pointerup 이 안 와도 pointercancel·값 확정(change)에서 닫힌다).
+  let _open = false;
+  function _start() { if (_open) return; _open = true; onBegin(); }
+  function _end() { if (!_open) return; _open = false; onCommit(); }
+
+  sliderEl.addEventListener('pointerdown', (e) => { if (e.button === 0) _start(); });
 
   sliderEl.addEventListener('input', () => {
-    _current = parseFloat(sliderEl.value);
-    numField.setValue(_current);
-    onChange(_current);
+    const single = !_open;
+    if (single) _start();
+    try {
+      _current = parseFloat(sliderEl.value);
+      numField.setValue(_current);
+      onChange(_current);
+    } catch (err) { _open = false; onCancel(); throw err; }
+    if (single) _end();
   });
 
-  sliderEl.addEventListener('pointerup', () => { onCommit(); });
+  sliderEl.addEventListener('pointerup', _end);
+  sliderEl.addEventListener('pointercancel', _end);
+  sliderEl.addEventListener('change', _end);
 
   function setValue(v) {
     _current = Math.max(min, Math.min(max, v));

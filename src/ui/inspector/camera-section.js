@@ -55,7 +55,9 @@ export function createCameraSection(store, editorState) {
 
   function _set(key, value) {
     const es = editorState.get();
-    store.preview({ type: 'setCameraProp', prop: key, value, ...(es.autoKey ? { f: es.f } : {}) });
+    // 키가 있으면 3D 카메라처럼 지금 프레임의 키로 넣는다(값만 바꾸는 명령은 거절된다).
+    const keyed = es.autoKey || (store.get().camera?.[key]?.keys ?? []).length > 0;
+    store.preview({ type: 'setCameraProp', prop: key, value, ...(keyed ? { f: es.f } : {}) });
   }
   function _toggleKey(key) {
     const es = editorState.get(); const doc = store.get();

@@ -45,6 +45,20 @@ export function createNumberField({
   function _clamp(v) { return Math.max(min, Math.min(max, v)); }
   function _fmt(v) { return Number.isFinite(v) ? String(Math.round(v * 100) / 100) : '0'; }
 
+  // 한 번에 끝나는 입력(Enter·방향키·블러·기본값). 도중에 오류가 나면 묶음을 닫고 다시 던진다 —
+  //   begin 이 열린 채 남으면 그 뒤 모든 편집이 막힌다.
+  function _once(v, info) {
+    onBegin();
+    try {
+      _current = _clamp(v);
+      _mixed = false;
+      inputEl.placeholder = '';
+      inputEl.value = _fmt(_current);
+      onChange(_current, info);
+    } catch (err) { onCancel(); throw err; }
+    onCommit();
+  }
+
   function setValue(v) {
     _mixed = false;
     _current = _clamp(v);
@@ -83,7 +97,8 @@ export function createNumberField({
       _mixed = false;
       inputEl.placeholder = '';
       inputEl.value = _fmt(_current);
-      onChange(_current, { relative: true, delta });
+      try { onChange(_current, { relative: true, delta }); }
+      catch (err) { _dragging = false; _dragStart = null; onCancel(); throw err; }
     }
   });
 
@@ -92,16 +107,15 @@ export function createNumberField({
     else { _dragStart = null; }
     labelEl.releasePointerCapture(e.pointerId);
   });
+  // 터치 스크롤·창 전환 등으로 끌기가 끊기면 pointerup 이 오지 않는다. 지금 값으로 닫는다.
+  labelEl.addEventListener('pointercancel', () => {
+    _dragStart = null;
+    if (_dragging) { _dragging = false; onCommit(); }
+  });
 
   // 레이블 더블클릭: 기본값 복원 (절대)
   labelEl.addEventListener('dblclick', () => {
-    onBegin();
-    _current = _clamp(defaultValue);
-    _mixed = false;
-    inputEl.placeholder = '';
-    inputEl.value = _fmt(_current);
-    onChange(_current, { relative: false, delta: 0 });
-    onCommit();
+    _once(defaultValue, { relative: false, delta: 0 });
   });
 
   inputEl.addEventListener('keydown', (e) => {
@@ -109,13 +123,7 @@ export function createNumberField({
       e.preventDefault();
       const dir = e.key === 'ArrowUp' ? 1 : -1;
       const delta = (e.shiftKey ? step * 10 : e.altKey ? step * 0.1 : step) * dir;
-      onBegin();
-      _current = _clamp(_current + delta);
-      _mixed = false;
-      inputEl.placeholder = '';
-      inputEl.value = _fmt(_current);
-      onChange(_current, { relative: true, delta });
-      onCommit();
+      _once(_current + delta, { relative: true, delta });
     }
     if (e.key === 'Enter') {
       // 한글 조합 중 Enter 는 글자 확정용 — 값 커밋으로 번지지 않게 무시.
@@ -123,13 +131,7 @@ export function createNumberField({
       e.preventDefault();
       const v = parseFloat(inputEl.value);
       if (Number.isFinite(v)) {
-        onBegin();
-        _current = _clamp(v);
-        _mixed = false;
-        inputEl.placeholder = '';
-        inputEl.value = _fmt(_current);
-        onChange(_current, { relative: false, delta: 0 });
-        onCommit();
+        _once(v, { relative: false, delta: 0 });
       }
       inputEl.blur();
     }
@@ -146,13 +148,7 @@ export function createNumberField({
     const v = parseFloat(inputEl.value);
     // Enter 처리 직후(값 동일)·빈 입력이면 재커밋하지 않음 (되돌리기 중복 방지)
     if (Number.isFinite(v) && _clamp(v) !== _current) {
-      onBegin();
-      _current = _clamp(v);
-      _mixed = false;
-      inputEl.placeholder = '';
-      inputEl.value = _fmt(_current);
-      onChange(_current, { relative: false, delta: 0 });
-      onCommit();
+      _once(v, { relative: false, delta: 0 });
     } else if (!_mixed) {
       inputEl.value = _fmt(_current);
     } else {
