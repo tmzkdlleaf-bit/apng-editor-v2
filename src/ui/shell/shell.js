@@ -250,6 +250,7 @@ export function init(store, editorState, projectApi = null) {
   fxControlBody.appendChild(fxControl.el);
   const infoPanel = createInfoPanel(store, editorState, () => ({
     overlay: stage.overlayCanvas, scene: stage.sceneCanvas, screenToDoc: stage.screenToDoc, assets: stage.assets,
+    readPixel: (px, py) => stage.readPixel(px, py),   // R53: GPU 그림을 바로 띄울 때도 보이는 색을 읽게
   }));
   infoBody.appendChild(infoPanel.el);
   const projectPanel = createProjectPanel(store, editorState, () => ({ assets: stage.assets }));

@@ -25,7 +25,18 @@ export function initStage(containerEl, store, editorState) {
   const overlayCanvas = document.createElement('canvas');
   overlayCanvas.className = 'stage-overlay';
 
+  // R53: GPU 미리보기 그림을 그대로 띄우는 캔버스(장면 위, 손잡이 아래). 복사 없이 그림을 넘겨받는다(bitmaprenderer).
+  //   못 쓰는 브라우저면 null — 그때는 예전처럼 장면 캔버스에 옮겨 그린다.
+  const gpuView = document.createElement('canvas');
+  gpuView.className = 'stage-gpu';
+  gpuView.style.display = 'none';
+  let gpuViewCtx = null;
+  let _gpuBlit = null;
+  let _pickCtx = null;   // R53: 색 읽기용 1×1 캔버스(한 번 만들어 계속 씀)   // R53: gpuView 가 덮는 자리(장면 캔버스 장치 픽셀) — 색 읽기에 쓴다
+  try { gpuViewCtx = gpuView.getContext('bitmaprenderer'); } catch { gpuViewCtx = null; }
+
   containerEl.appendChild(sceneCanvas);
+  containerEl.appendChild(gpuView);
   containerEl.appendChild(overlayCanvas);
 
   // 에셋 어댑터: doc.assets → canvas 비트맵
@@ -40,9 +51,14 @@ export function initStage(containerEl, store, editorState) {
   };
   // R34a: 미리보기 엔진. "GPU 가속(시험)"이 켜져 있으면 renderer:'gpu'(WebGL2 없으면 조용히 CPU).
   //   내보내기 엔진은 건드리지 않는다(계속 CPU). 토글하면 엔진을 다시 만든다(_rebuildEngine).
+  // R53: GPU 합성 캔버스는 OffscreenCanvas 로(그림을 복사 없이 넘길 수 있다). 없으면 보통 캔버스(예전 그대로).
+  const _createGLCanvas = (typeof OffscreenCanvas !== 'undefined' && gpuViewCtx)
+    ? (w, h) => new OffscreenCanvas(w, h)
+    : undefined;
   function _buildEngine() {
     return createRenderEngine({
       createCanvas: _createCanvas,
+      createGLCanvas: _createGLCanvas,
       effects: effectsRegistry,
       motions: motionRegistry,
       assets,
@@ -165,7 +181,7 @@ export function initStage(containerEl, store, editorState) {
     const visDocX1 = Math.min(docW, (_cssW - ox) / zoom);
     const visDocY1 = Math.min(docH, (_cssH - oy) / zoom);
 
-    if (visDocX1 <= visDocX0 || visDocY1 <= visDocY0) return;
+    if (visDocX1 <= visDocX0 || visDocY1 <= visDocY0) { gpuView.style.display = 'none'; return; }   // R53
 
     const offW = Math.max(1, Math.ceil((visDocX1 - visDocX0) * zoom * dpr));
     const offH = Math.max(1, Math.ceil((visDocY1 - visDocY0) * zoom * dpr));
@@ -194,7 +210,9 @@ export function initStage(containerEl, store, editorState) {
       scale: zoom * dpr * drawScale,
       quality,
       view: { x: visDocX0, y: visDocY0, w: visDocX1 - visDocX0, h: visDocY1 - visDocY0 },
+      gpuDirect: !!(es.gpuPreview && _createGLCanvas),   // R53
     });
+    const directBmp = engine.takeDirect?.() ?? null;   // R53: 있으면 장면 캔버스에 옮기지 않고 gpuView 에 띄운다
 
     const elapsed = performance.now() - t0;
     _lastRenderMs = elapsed;
@@ -220,9 +238,20 @@ export function initStage(containerEl, store, editorState) {
       offW, offH, blitX, blitY,
     });
 
-    // drawScale===1 이면 소스·대상 크기가 같아 지금과 픽셀 단위로 동일. 아니면 확대해 깐다.
-    if (drawScale === 1) ctx.drawImage(offscreen, blitX, blitY);
-    else ctx.drawImage(offscreen, 0, 0, rOffW, rOffH, blitX, blitY, offW, offH);
+    _gpuBlit = directBmp ? { x: blitX, y: blitY, w: offW, h: offH } : null;
+    if (directBmp) {
+      // R53: GPU 그림을 그대로 넘겨 띄운다(되가져오기 없음). 자리·크기는 장면 캔버스에 그렸을 때와 같게(CSS 픽셀).
+      gpuView.width = directBmp.width; gpuView.height = directBmp.height;
+      gpuViewCtx.transferFromImageBitmap(directBmp);
+      gpuView.style.left = (blitX / dpr) + 'px'; gpuView.style.top = (blitY / dpr) + 'px';
+      gpuView.style.width = (offW / dpr) + 'px'; gpuView.style.height = (offH / dpr) + 'px';
+      gpuView.style.display = '';
+    } else {
+      gpuView.style.display = 'none';
+      // drawScale===1 이면 소스·대상 크기가 같아 지금과 픽셀 단위로 동일. 아니면 확대해 깐다.
+      if (drawScale === 1) ctx.drawImage(offscreen, blitX, blitY);
+      else ctx.drawImage(offscreen, 0, 0, rOffW, rOffH, blitX, blitY, offW, offH);
+    }
 
     // 자동 절반 해상도일 때: 드래그·재생이 계속되면 매 프레임 타이머가 리셋돼 흐린 상태 유지.
     // 입력/재생이 멎으면(일정 시간 새 요청 없음) 한 번 원래 해상도로 다시 그린다. (auto 에서만)
@@ -465,6 +494,20 @@ export function initStage(containerEl, store, editorState) {
   return {
     sceneCanvas,
     overlayCanvas,
+    gpuView,                  // R53: GPU 미리보기 그림을 바로 띄우는 캔버스(쓰지 않을 때는 숨김)
+    // R53: 화면에 보이는 색 한 점(장면 캔버스 장치 픽셀). GPU 그림을 바로 띄우는 중이면 그 위 그림까지 겹쳐 읽는다.
+    readPixel(px, py) {
+      if (!_pickCtx) { const c = document.createElement('canvas'); c.width = 1; c.height = 1; _pickCtx = c.getContext('2d', { willReadFrequently: true }); }
+      const x = _pickCtx;
+      x.clearRect(0, 0, 1, 1);
+      x.drawImage(sceneCanvas, px, py, 1, 1, 0, 0, 1, 1);
+      const b = _gpuBlit;
+      if (b && gpuView.style.display !== 'none' && px >= b.x && py >= b.y && px < b.x + b.w && py < b.y + b.h) {
+        const sx = gpuView.width / b.w, sy = gpuView.height / b.h;
+        x.drawImage(gpuView, Math.floor((px - b.x) * sx), Math.floor((py - b.y) * sy), 1, 1, 0, 0, 1, 1);
+      }
+      return x.getImageData(0, 0, 1, 1).data;
+    },
     get engine() { return engine; }, // R34a: GPU 토글로 다시 만들어질 수 있어 게터로 노출
     assets,
     docToScreen:  _docToScreen,

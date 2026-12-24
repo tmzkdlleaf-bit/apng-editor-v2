@@ -242,6 +242,13 @@
   touch-action: none;
 }
 
+/* R53: GPU 미리보기 그림(장면 위·손잡이 아래). 자리·크기는 stage.js 가 정한다. 누르기는 손잡이 캔버스가 받는다. */
+.stage-gpu {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
 /* R23d item 6: 화면 위 확대 표시(stage-zoom)·보기 버튼(stage-view-btn/menu)은
    화면 아래 줄과 기능이 겹쳐 지웠다. 배율·격자·스냅·겹침은 화면 아래 줄(bottombar)에서 다룬다. */
 

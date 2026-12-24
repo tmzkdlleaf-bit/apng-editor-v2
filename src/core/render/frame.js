@@ -47,6 +47,9 @@ const _GPU_BLEND_TYPES = new Set(['image', 'anim', 'effect', 'group']);
 
 export function createRenderEngine(opts = {}) {
   const { createCanvas, effects, assets, motions, maxCachePx, renderer, readFrequently } = opts;
+  // R53: createGLCanvas = GPU 합성 캔버스를 만드는 함수(미리보기는 OffscreenCanvas 를 넘겨 "화면에 바로 보여 주기"를 쓴다).
+  //   없으면 createCanvas 로 만든다(지금과 같음).
+  const createGLCanvas = opts.createGLCanvas ?? createCanvas;
   // R50: fullFlat = 3D 판 줄이기를 끈다(시험·측정에서 예전 방식과 비교할 때만). 그림 결과는 같다.
   const fullFlat = !!opts.fullFlat;
   // R38: 시간 재기(기본 꺼짐). 켜면 레이어마다 "자기 시간"(자식 제외)을 종류·효과별로 모은다. 그림 결과는 같다.
@@ -79,7 +82,7 @@ export function createRenderEngine(opts = {}) {
       const uploader = createUploader(glctx.gl);
       const blur     = createGpuBlur(glctx.gl, texPool, uploader);
       // R40: 이미지 합성용 GPU(따로 된 컨텍스트 — 미리 곱한 알파로 겹쳐 2D 캔버스에 바로 얹는다). 못 만들면 null(합성은 CPU).
-      const comp     = createGpuCompositor(mk);
+      const comp     = createGpuCompositor(createGLCanvas ?? mk);   // R53
       return { glctx, texPool, uploader, blur, comp };
     } catch (err) {
       if (typeof console !== 'undefined') console.warn('GPU 렌더 준비 실패 — CPU 로 동작합니다.', err);
@@ -115,7 +118,14 @@ export function createRenderEngine(opts = {}) {
   //   scale:   출력 캔버스 크기 = 문서 크기(또는 view 크기) × scale
   //   quality: 'final' | 'draft' (draft는 절반 해상도로 렌더 후 확대)
   //   view:    { x, y, w, h } doc 좌표 가시 영역 — 지정 시 해당 영역만 렌더
+  // R53: gpuDirect = GPU 로 그린 프레임을 출력 캔버스(ctx)에 옮기지 않고 그림(ImageBitmap)으로 넘긴다 — 화면이 그대로 띄운다.
+  //   그렇게 끝났으면 takeDirect() 가 그 그림을 준다(한 번 가져가면 비움). GPU 판에 아무것도 안 그렸거나,
+  //   GPU 캔버스가 그림 넘기기(transferToImageBitmap)를 못 하면 예전처럼 ctx 에 그려지고 takeDirect() 는 null.
+  let _wantDirect = false, _directBmp = null;
+  function takeDirect() { const b = _directBmp; _directBmp = null; return b; }
   function renderFrame(ctx, doc, f, frameOpts = {}) {
+    _wantDirect = !!frameOpts.gpuDirect;
+    if (_directBmp) { _directBmp.close?.(); _directBmp = null; }
     const t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
     const { scale = 1, quality = 'final', view } = frameOpts;
     const { width, height } = doc.meta;
@@ -461,6 +471,10 @@ export function createRenderEngine(opts = {}) {
         ctx.drawImage(stage, 0, 0);
         ctx.restore();
       }
+    } else if (_wantDirect && typeof comp.canvas.transferToImageBitmap === 'function') {
+      // R53: 되가져오지 않고 GPU 캔버스의 그림을 그대로 넘긴다(복사 없음). ctx 는 비워 둔다 — 화면이 이 그림을 띄운다.
+      flushStage();
+      prof('GPU 화면에 바로', () => { fr.present(); _directBmp = comp.canvas.transferToImageBitmap(); });
     } else {
       flushStage();
       prof('GPU 되가져오기', () => {
@@ -736,5 +750,5 @@ export function createRenderEngine(opts = {}) {
     if (_gpu?.comp) { _gpu.comp.dispose(); _gpu.comp = null; }
   }
 
-  return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, setProfile, getProfile, pool, cache };
+  return { renderFrame, invalidate, prepare, stats, resetGpuStats, dispose, setProfile, getProfile, pool, cache, takeDirect };
 }

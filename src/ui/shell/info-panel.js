@@ -64,7 +64,7 @@ export function createInfoPanel(store, editorState, getDeps = () => ({})) {
       const px = Math.round(_ev.x * dpr), py = Math.round(_ev.y * dpr);
       if (px >= 0 && py >= 0 && px < scene.width && py < scene.height) {
         try {
-          const data = scene.getContext('2d').getImageData(px, py, 1, 1).data;
+          const data = deps.readPixel ? deps.readPixel(px, py) : scene.getContext('2d').getImageData(px, py, 1, 1).data;   // R53
           const [cr, cg, cb, ca] = data;
           colText.textContent = `${cr}, ${cg}, ${cb}, ${(ca / 255).toFixed(2)}`;
           colSw.style.background = `rgba(${cr},${cg},${cb},${ca / 255})`;
