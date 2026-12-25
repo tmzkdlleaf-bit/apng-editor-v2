@@ -52,6 +52,9 @@ export function createRenderEngine(opts = {}) {
   const createGLCanvas = opts.createGLCanvas ?? createCanvas;
   // R50: fullFlat = 3D 판 줄이기를 끈다(시험·측정에서 예전 방식과 비교할 때만). 그림 결과는 같다.
   const fullFlat = !!opts.fullFlat;
+  // R55: fullShadowMaps = 그림자 판을 예전처럼 판 전체로 지우고·읽는다(시험·측정에서 비교할 때만). 그림 결과는 같다.
+  const fullShadowMaps = !!opts.fullShadowMaps;
+  let _shadowReadPx = 0;
   // R38: 시간 재기(기본 꺼짐). 켜면 레이어마다 "자기 시간"(자식 제외)을 종류·효과별로 모은다. 그림 결과는 같다.
   let _profile = opts.profile ? _newProfile() : null;
   const _pstack = [];
@@ -265,7 +268,12 @@ export function createRenderEngine(opts = {}) {
     };
 
     // R49: 그림자 — 드리우는 3D 레이어마다 평평한 그림(알파)을 미리 한 번 그려 둔다(받는 레이어가 먼저 그려져도 쓸 수 있게).
-    if (rctx.lights3 && shadowsActive(doc)) rctx.casters = _buildCasters(ctx, doc, rctx);
+    _shadowReadPx = 0;
+    if (rctx.lights3 && shadowsActive(doc)) {
+      const t0 = _profile ? performance.now() : 0;
+      rctx.casters = _buildCasters(ctx, doc, rctx);
+      if (_profile) { const e = _profile.byKey['그림자 판 만들기'] ?? (_profile.byKey['그림자 판 만들기'] = { ms: 0, count: 0 }); e.ms += performance.now() - t0; e.count++; }   // R55: 재기
+    }
 
     // R41: GPU 프레임 — 한 프레임을 GPU 판 위에서 겹치고 맨 끝에 한 번만 CPU 캔버스로 되가져온다.
     //   GPU 가 꺼져 있으면 아래 for 문은 예전(CPU)과 같다.
@@ -314,19 +322,32 @@ export function createRenderEngine(opts = {}) {
         if (alpha < 0.004) continue;
         const pl = plane3D(doc, l, fc, mot, parentTr, par3, { x: wtr.x ?? 0, y: wtr.y ?? 0 });
         const lin = planeLin(pl.P, pl.aff ? { aff: pl.aff } : pl.t3);
-        const cv = rctx.pool.borrow(mw, mh);
-        const cc = cv.getContext('2d');
-        cc.setTransform(1, 0, 0, 1, 0, 0); cc.clearRect(0, 0, mw, mh);
-        cc.setTransform(sc * T.a, sc * T.b, sc * T.c, sc * T.d, sc * (T.e - ox), sc * (T.f - oy));
-        cc.globalAlpha = 1; cc.globalCompositeOperation = 'source-over';
         const sTr = _scaleWorldTr(applyCamera(wtr, camScr), renderScale);
         const flatLayer = (l.blend && l.blend !== 'normal') ? { ...l, blend: 'normal' } : l;
-        _drawLeafAt(cc, flatLayer, l.type, sTr, alpha, fc === rctx.f ? rctx : { ...rctx, f: fc });
-        cc.setTransform(1, 0, 0, 1, 0, 0);
-        const d = cc.getImageData(0, 0, mw, mh).data;
+        const M = { a: sc * T.a, b: sc * T.b, c: sc * T.c, d: sc * T.d, e: sc * (T.e - ox), f: sc * (T.f - oy) };
+        // R55: 그림이 차지하는 자리(flat-bounds)만 지우고·읽는다. 모르는 경우(효과·글자 등)는 예전처럼 판 전체.
+        //   그 밖의 자리는 그림이 닿지 않으므로 알파 0 — 결과는 판 전체를 읽을 때와 같다.
+        let bx0 = 0, by0 = 0, bx1 = mw, by1 = mh;
+        if (!fullShadowMaps) {
+          const lr = flatLocalRect(flatLayer, sTr, rctx);
+          const r = lr ? flatOutputRect(lr, sTr, M) : null;
+          if (r) { bx0 = Math.max(0, r.x0); by0 = Math.max(0, r.y0); bx1 = Math.min(mw, r.x1); by1 = Math.min(mh, r.y1); }
+        }
         const a = new Uint8Array(mw * mh);
-        for (let i = 0, j = 3; i < a.length; i++, j += 4) a[i] = d[j];
-        rctx.pool.release(cv);
+        if (bx1 > bx0 && by1 > by0) {
+          const cv = rctx.pool.borrow(mw, mh);
+          const cc = cv.getContext('2d');
+          cc.setTransform(1, 0, 0, 1, 0, 0); cc.clearRect(bx0, by0, bx1 - bx0, by1 - by0);
+          cc.setTransform(M.a, M.b, M.c, M.d, M.e, M.f);
+          cc.globalAlpha = 1; cc.globalCompositeOperation = 'source-over';
+          _drawLeafAt(cc, flatLayer, l.type, sTr, alpha, fc === rctx.f ? rctx : { ...rctx, f: fc });
+          cc.setTransform(1, 0, 0, 1, 0, 0);
+          const bw = bx1 - bx0, bh = by1 - by0;
+          _shadowReadPx += bw * bh;
+          const d = cc.getImageData(bx0, by0, bw, bh).data;
+          for (let y = 0; y < bh; y++) { let i = (by0 + y) * mw + bx0, j = y * bw * 4 + 3; for (let x = 0; x < bw; x++, i++, j += 4) a[i] = d[j]; }
+          rctx.pool.release(cv);
+        }
         out.push({ id, lin, A, map: { a, w: mw, h: mh, ox, oy, s: sc } });
       }
     };
@@ -730,6 +751,7 @@ export function createRenderEngine(opts = {}) {
     const { maxBorrowW, maxBorrowH, borrowPx } = pool.getBorrowStats();
     return {
       borrowPx,          // R50: 마지막 프레임에 빌린 캔버스 넓이 합
+      shadowReadPx: _shadowReadPx,   // R55: 마지막 프레임에 그림자 판에서 읽은 픽셀 수
       renders:    _totalRenders,
       cacheHits:  _totalHits,
       cacheMisses: _totalMisses,
